@@ -195,7 +195,7 @@ scenarios:
         - [idle timeout, timeout]
         - [ALB, load balancer]
         - [slow, latency, "8 s", 8s, 8 second, dependency, delay]
-      evidence: [cloudwatch_metrics, logs_query]
+      evidence: [cloudwatch_metrics, logs_query, elb_target_health]
 
   # ------------------------------------------------------------------ iam
   - id: task-role-missing-dynamodb-write

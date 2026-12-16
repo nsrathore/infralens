@@ -31,7 +31,7 @@ public class MetricsToolsTests
 
     public MetricsToolsTests()
     {
-        _tools = new MetricsTools(_cloudWatch, new LoadBalancerDimensions(_elb, _time),
+        _tools = new MetricsTools(_cloudWatch, new LoadBalancerLookup(_elb, _time),
             new ScopeGuard(Options.Create(new InfraLensOptions())), _time);
         _elb.DescribeLoadBalancersAsync(Arg.Any<DescribeLoadBalancersRequest>(), Arg.Any<CancellationToken>())
             .Returns(new DescribeLoadBalancersResponse { LoadBalancers = [new LoadBalancer { LoadBalancerArn = AlbArn }] });
@@ -91,7 +91,7 @@ public class MetricsToolsTests
         await _tools.Query("alb", cancellationToken: Ct);
         await _elb.Received(1).DescribeLoadBalancersAsync(Arg.Any<DescribeLoadBalancersRequest>(), Arg.Any<CancellationToken>());
 
-        _time.Now += LoadBalancerDimensions.Ttl + TimeSpan.FromMinutes(1);
+        _time.Now += LoadBalancerLookup.Ttl + TimeSpan.FromMinutes(1);
         await _tools.Query("alb", cancellationToken: Ct);
         await _elb.Received(2).DescribeLoadBalancersAsync(Arg.Any<DescribeLoadBalancersRequest>(), Arg.Any<CancellationToken>());
     }

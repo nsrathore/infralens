@@ -39,7 +39,7 @@ public static class McpServerSetup
         services.AddAWSService<IAmazonECS>();
         services.AddAWSService<IAmazonApplicationAutoScaling>();
         services.AddAWSService<IAmazonElasticLoadBalancingV2>();
-        services.AddSingleton<LoadBalancerDimensions>();
+        services.AddSingleton<LoadBalancerLookup>();
 
         services.AddSingleton<StderrAuditSink>();
         if (string.IsNullOrWhiteSpace(options.AuditTableName))

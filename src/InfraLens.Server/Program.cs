@@ -54,6 +54,8 @@ static void ConfigureServer(ModelContextProtocol.Server.McpServerOptions o)
         Start broad (ecs_service_health, logs_recent_errors), then narrow. Outputs are capped and redacted.
         For load, saturation and backlog use cloudwatch_metrics with a preset (alb, ecs, sqs) rather than guessing
         metric names; "no data" there is evidence too (no traffic reached the load balancer), not the same as 0.
+        For 5XX/504s or failing health checks use elb_target_health: target states and reasons, the health check
+        path/port, and the ALB idle timeout.
         """;
 }
 

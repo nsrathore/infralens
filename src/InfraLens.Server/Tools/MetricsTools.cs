@@ -1,9 +1,6 @@
-using System.Collections.Concurrent;
 using System.ComponentModel;
 using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
-using Amazon.ElasticLoadBalancingV2;
-using Amazon.ElasticLoadBalancingV2.Model;
 using InfraLens.Server.Safety;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -26,7 +23,7 @@ public sealed record MetricsResult(
 
 [McpServerToolType]
 public sealed class MetricsTools(
-    IAmazonCloudWatch cloudWatch, LoadBalancerDimensions loadBalancers, ScopeGuard scope, TimeProvider time)
+    IAmazonCloudWatch cloudWatch, LoadBalancerLookup loadBalancers, ScopeGuard scope, TimeProvider time)
 {
     internal const int MaxPoints = 30;
 
@@ -105,7 +102,7 @@ public sealed class MetricsTools(
             {
                 "alb" => (Alb, new List<Dimension>
                 {
-                    new() { Name = "LoadBalancer", Value = await loadBalancers.GetAsync(name, cancellationToken) },
+                    new() { Name = "LoadBalancer", Value = await loadBalancers.GetMetricDimensionAsync(name, cancellationToken) },
                 }),
                 "ecs" => (Ecs, new List<Dimension>
                 {
@@ -179,41 +176,5 @@ public sealed class MetricsTools(
             ordered.Min(p => p.Value), Math.Round(ordered.Average(p => p.Value), 4), ordered.Max(p => p.Value),
             last.Value, last.At,
             ordered.TakeLast(MaxPoints).ToList());
-    }
-}
-
-/// <summary>
-/// Maps a load balancer's name to its CloudWatch "LoadBalancer" dimension (app/name/id) with DescribeLoadBalancers,
-/// and remembers it. Entries expire so a sandbox torn down and recreated (new id) is not read as "no traffic".
-/// </summary>
-public sealed class LoadBalancerDimensions(IAmazonElasticLoadBalancingV2 elb, TimeProvider time)
-{
-    internal static readonly TimeSpan Ttl = TimeSpan.FromMinutes(15);
-    private readonly ConcurrentDictionary<string, (string Dimension, DateTimeOffset Expires)> _cache = new(StringComparer.Ordinal);
-
-    public async Task<string> GetAsync(string name, CancellationToken cancellationToken)
-    {
-        if (_cache.TryGetValue(name, out var hit) && hit.Expires > time.GetUtcNow())
-        {
-            return hit.Dimension;
-        }
-
-        DescribeLoadBalancersResponse response;
-        try
-        {
-            response = await elb.DescribeLoadBalancersAsync(
-                new DescribeLoadBalancersRequest { Names = [name] }, cancellationToken);
-        }
-        catch (LoadBalancerNotFoundException)
-        {
-            throw new McpException($"Load balancer '{name}' does not exist. Is the sandbox up?");
-        }
-
-        // arn:aws:elasticloadbalancing:region:account:loadbalancer/app/name/id -> app/name/id
-        var arn = (response.LoadBalancers ?? []).FirstOrDefault()?.LoadBalancerArn
-            ?? throw new McpException($"Load balancer '{name}' does not exist. Is the sandbox up?");
-        var dimension = arn[(arn.IndexOf(":loadbalancer/", StringComparison.Ordinal) + ":loadbalancer/".Length)..];
-        _cache[name] = (dimension, time.GetUtcNow() + Ttl);
-        return dimension;
     }
 }
