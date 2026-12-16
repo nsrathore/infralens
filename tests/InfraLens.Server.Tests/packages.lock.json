@@ -386,6 +386,7 @@
           "AWSSDK.ECS": "[4.0.101, )",
           "AWSSDK.ElasticLoadBalancingV2": "[4.0.101.22, )",
           "AWSSDK.Extensions.NETCore.Setup": "[4.0.101.4, )",
+          "AWSSDK.SQS": "[4.0.100, )",
           "AWSSDK.SecurityToken": "[4.0.101.3, )",
           "ModelContextProtocol.AspNetCore": "[2.2.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.17.0, )",
@@ -466,6 +467,15 @@
         "contentHash": "m/cVTo5zzbwxMNaRyYaLnos73vgSNFW9kaZlXHBsp7wmQKK25zgQyYXNiKdlVPC4bg9Tl0P00Q1ViynS0NhzGA==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.102.10, 5.0.0)"
+        }
+      },
+      "AWSSDK.SQS": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.100, )",
+        "resolved": "4.0.100",
+        "contentHash": "XFNNBswnboZPValoHK9sdRjrlj5D45vWwjBo7qMq3zwY1Fm46y29JtaTJDciWT9WJ0bDUqvUYnPLXtTmzBTc5g==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.100, 5.0.0)"
         }
       },
       "ModelContextProtocol": {

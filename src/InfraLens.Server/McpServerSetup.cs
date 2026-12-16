@@ -5,6 +5,7 @@ using Amazon.CloudWatchLogs;
 using Amazon.DynamoDBv2;
 using Amazon.ECS;
 using Amazon.ElasticLoadBalancingV2;
+using Amazon.SQS;
 using InfraLens.Server.Audit;
 using InfraLens.Server.Safety;
 using InfraLens.Server.Tools;
@@ -39,6 +40,7 @@ public static class McpServerSetup
         services.AddAWSService<IAmazonECS>();
         services.AddAWSService<IAmazonApplicationAutoScaling>();
         services.AddAWSService<IAmazonElasticLoadBalancingV2>();
+        services.AddAWSService<IAmazonSQS>();
         services.AddSingleton<LoadBalancerLookup>();
 
         services.AddSingleton<StderrAuditSink>();

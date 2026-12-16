@@ -56,6 +56,8 @@ static void ConfigureServer(ModelContextProtocol.Server.McpServerOptions o)
         metric names; "no data" there is evidence too (no traffic reached the load balancer), not the same as 0.
         For 5XX/504s or failing health checks use elb_target_health: target states and reasons, the health check
         path/port, and the ALB idle timeout.
+        When work is accepted but never processed, use sqs_queue_stats: approximate depth, in-flight count and oldest
+        message age for the orders, dead-letter and legacy queues, plus visibility timeout and redrive settings.
         """;
 }
 

@@ -75,6 +75,15 @@
           "AWSSDK.Core": "[4.0.102.10, 5.0.0)"
         }
       },
+      "AWSSDK.SQS": {
+        "type": "Direct",
+        "requested": "[4.0.100, )",
+        "resolved": "4.0.100",
+        "contentHash": "XFNNBswnboZPValoHK9sdRjrlj5D45vWwjBo7qMq3zwY1Fm46y29JtaTJDciWT9WJ0bDUqvUYnPLXtTmzBTc5g==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.100, 5.0.0)"
+        }
+      },
       "ModelContextProtocol.AspNetCore": {
         "type": "Direct",
         "requested": "[2.2.0, )",
