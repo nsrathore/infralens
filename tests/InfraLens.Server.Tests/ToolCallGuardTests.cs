@@ -1,3 +1,5 @@
+using System.Net;
+using Amazon.Runtime;
 using InfraLens.Server.Audit;
 using InfraLens.Server.Safety;
 using Microsoft.Extensions.Options;
@@ -86,6 +88,46 @@ public class ToolCallGuardTests
         Assert.DoesNotContain("hunter2", TextOf(result));
         Assert.Contains("[truncated:", TextOf(result));
     }
+
+    private static Func<CancellationToken, ValueTask<CallToolResult>> Throws(Exception ex) => _ => throw ex;
+
+    [Fact]
+    public async Task Aws_access_denied_is_returned_with_its_error_code()
+    {
+        var denied = new AmazonServiceException("User is not authorized to perform: ecs:DescribeServices")
+        {
+            ErrorCode = "AccessDeniedException",
+            StatusCode = HttpStatusCode.Forbidden,
+        };
+
+        var result = await Guard().InvokeAsync("read_tool", null, "s1", Throws(denied), CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.Equal("AWS AccessDeniedException (403): User is not authorized to perform: ecs:DescribeServices",
+            TextOf(result));
+        Assert.Equal("exception", Assert.Single(_audit.Records).Outcome);
+    }
+
+    [Fact]
+    public async Task Secret_in_exception_message_is_masked()
+    {
+        var leaky = new InvalidOperationException("connect failed: password=hunter2 key AKIAABCDEFGHIJKLMNOP");
+
+        var result = await Guard().InvokeAsync("read_tool", null, "s1", Throws(leaky), CancellationToken.None);
+
+        Assert.True(result.IsError);
+        Assert.StartsWith("InvalidOperationException:", TextOf(result));
+        Assert.DoesNotContain("hunter2", TextOf(result));
+        Assert.DoesNotContain("AKIAABCDEFGHIJKLMNOP", TextOf(result));
+        var detail = Assert.Single(_audit.Records).Detail;
+        Assert.DoesNotContain("hunter2", detail);
+    }
+
+    [Fact]
+    public async Task Cancellation_still_throws() =>
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            Guard().InvokeAsync("read_tool", null, "s1", Throws(new OperationCanceledException()),
+                CancellationToken.None).AsTask());
 
     [Fact]
     public async Task Unknown_tool_is_refused() =>

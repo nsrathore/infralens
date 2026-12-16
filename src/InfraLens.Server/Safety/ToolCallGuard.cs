@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Amazon.Runtime;
 using InfraLens.Server.Audit;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace InfraLens.Server.Safety;
@@ -57,11 +59,18 @@ public sealed class ToolCallGuard(
         {
             result = await next(cancellationToken);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException and not McpProtocolException)
         {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            await WriteAuditAsync("exception", 0, ex.GetType().Name + ": " + ex.Message);
-            throw;
+            activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
+            var message = ex switch
+            {
+                McpException => ex.Message,
+                AmazonServiceException aws => $"AWS {aws.ErrorCode} ({(int)aws.StatusCode}): {aws.Message}",
+                _ => $"{ex.GetType().Name}: {ex.Message}",
+            };
+            message = OutputBudget.Truncate(Redactor.Redact(message), 500);
+            await WriteAuditAsync("exception", message.Length, message);
+            return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = message }] };
         }
 
         var outputChars = 0;
