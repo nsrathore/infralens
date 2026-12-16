@@ -20,8 +20,8 @@ public static class McpServerSetup
     public static InfraLensOptions AddInfraLensCore(this IServiceCollection services, IConfiguration config)
     {
         var section = config.GetSection(InfraLensOptions.Section);
-        services.AddOptions<InfraLensOptions>().Bind(section);
-        var options = section.Get<InfraLensOptions>() ?? new InfraLensOptions();
+        services.AddOptions<InfraLensOptions>().Bind(section).PostConfigure(o => ReplaceArrays(o, section));
+        var options = BindOptions(section);
 
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<ScopeGuard>();
@@ -84,5 +84,28 @@ public static class McpServerSetup
         }));
 
         return builder;
+    }
+
+    internal static InfraLensOptions BindOptions(IConfigurationSection section)
+    {
+        var options = section.Get<InfraLensOptions>() ?? new InfraLensOptions();
+        ReplaceArrays(options, section);
+        return options;
+    }
+
+    /// <summary>
+    /// The configuration binder appends configured array items to a property's default array instead of replacing it,
+    /// so an allowlist could never be narrowed from config (and defaults showed up twice). A configured array wins.
+    /// </summary>
+    private static void ReplaceArrays(InfraLensOptions options, IConfigurationSection section)
+    {
+        foreach (var property in typeof(InfraLensOptions).GetProperties().Where(p => p.PropertyType == typeof(string[])))
+        {
+            var child = section.GetSection(property.Name);
+            if (child.GetChildren().Any())
+            {
+                property.SetValue(options, child.Get<string[]>() ?? []);
+            }
+        }
     }
 }

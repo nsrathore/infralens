@@ -1,5 +1,7 @@
 using InfraLens.Server.Safety;
 using InfraLens.Server.Tools;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using Xunit;
@@ -134,4 +136,44 @@ public class ScopeGuardTests
 
     [Fact]
     public void Window_is_clamped() => Assert.Equal(TimeSpan.FromMinutes(1440), _scope.Window(99_999));
+}
+
+public class OptionsBindingTests
+{
+    private static IConfiguration Config(params (string Key, string Value)[] values) =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(values.Select(v => KeyValuePair.Create($"InfraLens:{v.Key}", (string?)v.Value)))
+            .Build();
+
+    [Fact]
+    public void Configured_allowlist_replaces_the_default_instead_of_adding_to_it()
+    {
+        var config = Config(("AllowedServices:0", "other-api"), ("AllowedQueues:0", "q1"), ("AllowedQueues:1", "q2"));
+
+        var services = new ServiceCollection();
+        var returned = services.AddInfraLensCore(config);
+        var injected = services.BuildServiceProvider().GetRequiredService<IOptions<InfraLensOptions>>().Value;
+
+        foreach (var o in new[] { returned, injected })
+        {
+            Assert.Equal(["other-api"], o.AllowedServices);   // the default infralens-api is gone
+            Assert.Equal(["q1", "q2"], o.AllowedQueues);
+            Assert.Equal(new InfraLensOptions().AllowedLoadBalancers, o.AllowedLoadBalancers); // unset keeps default
+        }
+    }
+
+    [Fact]
+    public void Shipped_appsettings_has_no_duplicate_scope_entries()
+    {
+        var config = new ConfigurationBuilder()
+            .AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false)
+            .Build();
+
+        var o = McpServerSetup.BindOptions(config.GetSection(InfraLensOptions.Section));
+
+        foreach (var list in new[] { o.AllowedServices, o.AllowedLoadBalancers, o.AllowedQueues, o.AllowedLogGroupPrefixes, o.SafeEnvVars })
+        {
+            Assert.Equal(list.Distinct().Count(), list.Length);
+        }
+    }
 }
