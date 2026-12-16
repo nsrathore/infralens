@@ -153,7 +153,7 @@ scenarios:
     difficulty: easy
     inject:
       tfvars: { health_check_path: /healthz }
-    report: The orders API flaps between 502 and 503 and tasks get replaced constantly. The app logs look normal.
+    report: Tasks for the orders API keep getting replaced every few minutes, but requests mostly succeed and the app logs look normal.
     ground_truth:
       root_cause: >-
         The target group health check uses /healthz, but the app only serves /health. Health checks
@@ -243,12 +243,12 @@ scenarios:
     kind: fault
     difficulty: medium
     inject:
-      tfvars: { fault_mode: leak, task_cpu: 256, task_memory: 512 }   # Fargate: 512 MB needs 256 CPU
+      tfvars: { fault_mode: leak }   # the leak is the only change; the task keeps its normal 1024 MB
       load: steady
     report: The orders API restarts every few minutes under normal traffic. Each restart drops some requests.
     ground_truth:
       root_cause: >-
-        Memory grows with every request (a leak) until the container hits its 512 MB limit and is
+        Memory grows with every request (a leak) until the container hits its 1024 MB limit and is
         OOM-killed (exit code 137, OutOfMemoryError).
       must_mention:
         - [OutOfMemory, OOM, out of memory, memory limit, "137"]

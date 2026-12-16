@@ -17,6 +17,9 @@ public sealed class ScopeGuard(IOptions<InfraLensOptions> options)
 
     public string DefaultLogGroup => _o.DefaultLogGroup;
 
+    /// <summary>The cap ToolCallGuard applies to each result's text; tools that can trim cleanly stay under it.</summary>
+    public int MaxOutputChars => _o.MaxOutputChars;
+
     /// <summary>True only for env var names on the SafeEnvVars allowlist; everything else is name-only.</summary>
     public bool IsSafeEnvVar(string name) => _o.SafeEnvVars.Contains(name, StringComparer.Ordinal);
 

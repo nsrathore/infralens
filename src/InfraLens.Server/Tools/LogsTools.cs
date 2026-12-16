@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Amazon.CloudWatchLogs;
 using Amazon.CloudWatchLogs.Model;
 using InfraLens.Server.Safety;
@@ -15,13 +16,17 @@ public sealed record LogQueryResult(
     DateTimeOffset From,
     DateTimeOffset To,
     int RowCount,
-    IReadOnlyList<IReadOnlyDictionary<string, string>> Rows);
+    IReadOnlyList<IReadOnlyDictionary<string, string>> Rows,
+    int? RowsOmitted = null);
 
 [McpServerToolType]
 public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, TimeProvider time)
 {
     private const int MaxRows = 200;
     internal const int MaxValueChars = 300;
+
+    // Room left under the output cap for redaction, which can lengthen a value slightly.
+    private const int OutputMargin = 500;
     private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -52,7 +57,8 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
         line is .NET JSON: a field that comes back empty may be named differently, and @message always holds the raw line.
         The time window is minutesBack, counted back from now. To narrow it further inside the query, compare
         @timestamp with epoch milliseconds; a date string matches nothing.
-        Values longer than 300 characters are shortened. Keep windows short and add filters; output is capped.
+        Values longer than 300 characters are shortened. If the rows don't fit the output cap, whole rows are
+        dropped from the end and rowsOmitted says how many. Keep windows short and add filters.
         """)]
     public async Task<LogQueryResult> Query(
         [Description("Full log group name, e.g. /ecs/infralens-sandbox/api")] string logGroup,
@@ -94,7 +100,7 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
                         .GroupBy(f => f.Field!)
                         .ToDictionary(g => g.Key, g => Shorten(g.First().Value ?? "")))
                     .ToList();
-                return new LogQueryResult(logGroup, query, from, to, rows.Count, rows);
+                return FitOutput(new LogQueryResult(logGroup, query, from, to, rows.Count, rows), scope.MaxOutputChars - OutputMargin);
             }
 
             if (response.Status == QueryStatus.Failed || response.Status == QueryStatus.Cancelled ||
@@ -111,6 +117,27 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
 
             await Task.Delay(PollInterval, time, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Drops whole rows from the end until the serialized result fits <paramref name="maxChars"/>, so the JSON stays
+    /// complete instead of being cut mid-row by the guard's character cap.
+    /// </summary>
+    internal static LogQueryResult FitOutput(LogQueryResult result, int maxChars)
+    {
+        var rows = result.Rows;
+        var fitted = result;
+        var length = JsonSerializer.Serialize(fitted, McpJsonUtilities.DefaultOptions).Length;
+        while (length > maxChars && rows.Count > 0)
+        {
+            // Estimate how many rows to drop from the average row size, then check again; at least one per pass.
+            var perRow = Math.Max(1, length / Math.Max(1, rows.Count));
+            var drop = Math.Clamp((length - maxChars + perRow - 1) / perRow, 1, rows.Count);
+            rows = rows.Take(rows.Count - drop).ToList();
+            fitted = result with { RowCount = rows.Count, Rows = rows, RowsOmitted = result.Rows.Count - rows.Count };
+            length = JsonSerializer.Serialize(fitted, McpJsonUtilities.DefaultOptions).Length;
+        }
+        return fitted;
     }
 
     /// <summary>Keeps one long value (a stack trace, a request dump) from using up the output cap for the whole result.</summary>

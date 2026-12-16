@@ -40,6 +40,49 @@ public class LogsToolsTests
         Assert.Equal(new string('x', LogsTools.MaxValueChars) + "… [450 more chars]", row["Exception"]);
     }
 
+    private void QueryReturns(int rows, int valueChars) =>
+        _logs.GetQueryResultsAsync(Arg.Any<GetQueryResultsRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new GetQueryResultsResponse
+            {
+                Status = QueryStatus.Complete,
+                Results = Enumerable.Range(0, rows).Select(i => new List<ResultField>
+                {
+                    new() { Field = "@timestamp", Value = $"2026-12-16 08:00:{i % 60:00}.000" },
+                    new() { Field = "@message", Value = $"row {i} " + new string('m', valueChars) },
+                }).ToList(),
+            });
+
+    [Fact]
+    public async Task Rows_that_do_not_fit_the_cap_are_dropped_whole_and_counted()
+    {
+        _logs.StartQueryAsync(Arg.Any<StartQueryRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new StartQueryResponse { QueryId = "q1" });
+        QueryReturns(rows: 100, valueChars: 290);   // ~32 KB serialized, well over the 12,000-char cap
+
+        var result = await _tools.Query("/ecs/infralens-sandbox/api", "fields @timestamp, @message", limit: 100, cancellationToken: Ct);
+
+        var json = JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+        Assert.True(json.Length <= new InfraLensOptions().MaxOutputChars - 500, $"{json.Length} chars");
+        Assert.True(result.RowCount is > 0 and < 100);
+        Assert.Equal(100, result.RowCount + result.RowsOmitted);
+        Assert.StartsWith("row 0 ", result.Rows[0]["@message"]);   // kept from the start, dropped from the end
+        Assert.Equal(result.RowsOmitted, JsonDocument.Parse(json).RootElement.GetProperty("rowsOmitted").GetInt32());
+    }
+
+    [Fact]
+    public async Task Results_that_fit_have_no_rows_omitted_field()
+    {
+        _logs.StartQueryAsync(Arg.Any<StartQueryRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new StartQueryResponse { QueryId = "q1" });
+        QueryReturns(rows: 3, valueChars: 20);
+
+        var result = await _tools.Query("/ecs/infralens-sandbox/api", "fields @timestamp, @message", cancellationToken: Ct);
+
+        Assert.Equal(3, result.RowCount);
+        Assert.Null(result.RowsOmitted);
+        Assert.DoesNotContain("rowsOmitted", JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions));
+    }
+
     [Fact]
     public async Task Log_groups_leave_out_stored_bytes()
     {
