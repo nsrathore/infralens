@@ -89,7 +89,7 @@ public sealed class QueueTools(IAmazonSQS sqs, IAmazonCloudWatch cloudWatch, Sco
         var to = time.GetUtcNow();
         var response = await cloudWatch.GetMetricDataAsync(new GetMetricDataRequest
         {
-            MetricDataQueries = queues.Select((name, i) => new MetricDataQuery
+            MetricDataQueries = [.. queues.Select((name, i) => new MetricDataQuery
             {
                 Id = $"q{i}",
                 MetricStat = new MetricStat
@@ -104,13 +104,13 @@ public sealed class QueueTools(IAmazonSQS sqs, IAmazonCloudWatch cloudWatch, Sco
                     Stat = "Maximum",
                 },
                 ReturnData = true,
-            }).ToList(),
+            })],
             StartTime = (to - AgeLookback).UtcDateTime,
             EndTime = to.UtcDateTime,
             ScanBy = ScanBy.TimestampDescending,
         }, cancellationToken);
 
-        var byId = (response.MetricDataResults ?? []).Where(r => r.Id is not null).ToDictionary(r => r.Id!);
+        var byId = (response.MetricDataResults ?? []).Where(r => r.Id is not null).ToDictionary(r => r.Id);
         return queues.Select((name, i) => (name, value: byId.TryGetValue($"q{i}", out var r) && r.Values is { Count: > 0 }
                 ? r.Values.Zip(r.Timestamps ?? []).MaxBy(p => p.Second).First
                 : (double?)null))

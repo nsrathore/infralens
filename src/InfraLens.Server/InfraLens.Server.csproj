@@ -14,6 +14,7 @@
     <PackageReference Include="AWSSDK.CloudWatchLogs" />
     <PackageReference Include="AWSSDK.CloudWatch" />
     <PackageReference Include="AWSSDK.ECS" />
+    <PackageReference Include="AWSSDK.EC2" />
     <PackageReference Include="AWSSDK.ApplicationAutoScaling" />
     <PackageReference Include="AWSSDK.ElasticLoadBalancingV2" />
     <PackageReference Include="AWSSDK.SQS" />

@@ -3,6 +3,7 @@ using Amazon.ApplicationAutoScaling;
 using Amazon.CloudWatch;
 using Amazon.CloudWatchLogs;
 using Amazon.DynamoDBv2;
+using Amazon.EC2;
 using Amazon.ECS;
 using Amazon.ElasticLoadBalancingV2;
 using Amazon.SQS;
@@ -38,6 +39,7 @@ public static class McpServerSetup
         services.AddAWSService<IAmazonCloudWatchLogs>();
         services.AddAWSService<IAmazonCloudWatch>();
         services.AddAWSService<IAmazonECS>();
+        services.AddAWSService<IAmazonEC2>();
         services.AddAWSService<IAmazonApplicationAutoScaling>();
         services.AddAWSService<IAmazonElasticLoadBalancingV2>();
         services.AddAWSService<IAmazonSQS>();

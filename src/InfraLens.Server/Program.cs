@@ -58,6 +58,8 @@ static void ConfigureServer(ModelContextProtocol.Server.McpServerOptions o)
         path/port, and the ALB idle timeout.
         When work is accepted but never processed, use sqs_queue_stats: approximate depth, in-flight count and oldest
         message age for the orders, dead-letter and legacy queues, plus visibility timeout and redrive settings.
+        When health checks time out or traffic never reaches the tasks, use network_ingress_rules to check that the
+        service's security group allows the load balancer's security group on the container port.
         """;
 }
 

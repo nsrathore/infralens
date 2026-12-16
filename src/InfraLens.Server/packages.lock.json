@@ -39,6 +39,15 @@
           "AWSSDK.Core": "[4.0.102.8, 5.0.0)"
         }
       },
+      "AWSSDK.EC2": {
+        "type": "Direct",
+        "requested": "[4.0.133, )",
+        "resolved": "4.0.133",
+        "contentHash": "3EAxKEipgThIDmxvnjQJAze/JYNmFwI1jV3OiD5G83ysjTuHeUHBQcq/cZN94Sf8fGG0o+Bj01KZbnZw5Vj96A==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
+        }
+      },
       "AWSSDK.ECS": {
         "type": "Direct",
         "requested": "[4.0.101, )",

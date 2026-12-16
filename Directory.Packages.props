@@ -15,6 +15,7 @@
     <PackageVersion Include="AWSSDK.ApplicationAutoScaling" Version="4.0.100.25" />
     <PackageVersion Include="AWSSDK.CloudWatchLogs" Version="4.0.105" />
     <PackageVersion Include="AWSSDK.CloudWatch" Version="4.0.105" />
+    <PackageVersion Include="AWSSDK.EC2" Version="4.0.133" />
     <PackageVersion Include="AWSSDK.ECS" Version="4.0.101" />
     <PackageVersion Include="AWSSDK.ElasticLoadBalancingV2" Version="4.0.101.22" />
     <PackageVersion Include="AWSSDK.SQS" Version="4.0.100" />

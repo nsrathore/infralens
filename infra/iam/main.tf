@@ -73,6 +73,8 @@ data "aws_iam_policy_document" "reader" {
       "ecs:List*",
       "elasticloadbalancing:Describe*",
       "application-autoscaling:Describe*",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeSecurityGroupRules",
     ]
     resources = ["*"]
   }

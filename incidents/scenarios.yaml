@@ -177,7 +177,7 @@ scenarios:
       must_mention:
         - [security group, ingress, inbound]
         - [ALB, load balancer, "8080"]
-      evidence: [elb_target_health, ecs_service_health]
+      evidence: [elb_target_health, ecs_service_health, network_ingress_rules]
 
   - id: alb-timeout-slow-dependency
     title: Dependency latency exceeds the ALB idle timeout
