@@ -39,6 +39,11 @@ variable "task_memory" {
   default = 1024
 }
 
+variable "autoscaling_min" {
+  type    = number
+  default = 1
+}
+
 variable "autoscaling_max" {
   type    = number
   default = 4

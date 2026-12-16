@@ -243,7 +243,7 @@ scenarios:
     kind: fault
     difficulty: medium
     inject:
-      tfvars: { fault_mode: leak, task_memory: 512 }
+      tfvars: { fault_mode: leak, task_cpu: 256, task_memory: 512 }   # Fargate: 512 MB needs 256 CPU
       load: steady
     report: The orders API restarts every few minutes under normal traffic. Each restart drops some requests.
     ground_truth:
@@ -299,7 +299,7 @@ scenarios:
     kind: fault
     difficulty: hard
     inject:
-      tfvars: { queue_visibility_timeout: 5, work_seconds: 20, max_receive_count: 3 }
+      tfvars: { queue_visibility_timeout: 5, work_seconds: 20, max_receive_count: 2, desired_count: 2, autoscaling_min: 2 }   # 2 consumers that autoscaling can't scale in re-receive in-flight messages
     report: >-
       The DLQ alarm is firing, but the worker logs say orders are processed successfully.
       Some customers got charged twice.
@@ -307,7 +307,7 @@ scenarios:
       root_cause: >-
         The queue's visibility timeout is 5 seconds but processing takes ~20 seconds. Messages become
         visible again mid-processing, get delivered to another poll (duplicates), receive counts climb,
-        and messages reach the DLQ after 3 receives even though processing works.
+        and messages reach the DLQ after 2 receives even though processing works.
       must_mention:
         - [visibility timeout, visibility]
         - [processing, "20", longer, exceeds, shorter than]

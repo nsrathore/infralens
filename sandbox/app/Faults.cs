@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Sandbox.Api;
 
 /// <summary>
@@ -7,7 +9,9 @@ namespace Sandbox.Api;
 public sealed class Faults
 {
     private readonly HashSet<string> _modes;
-    private static readonly List<byte[]> Leak = [];
+    private const int LeakBlockBytes = 2 * 1024 * 1024;
+    private static readonly List<IntPtr> Leak = [];
+    private static readonly byte[] LeakFill = RandomFill();
 
     public Faults(string faultMode)
     {
@@ -24,18 +28,30 @@ public sealed class Faults
     public bool NoisyLogs => _modes.Contains("noisy_logs");
     public bool InjectedLog => _modes.Contains("injected_log");
 
-    /// <summary>Retains ~2 MB per request so a small task hits its memory limit under modest load.</summary>
+    /// <summary>
+    /// Retains ~2 MB of native memory per request so a small task goes over its memory limit under modest load.
+    /// Native memory, not managed arrays: the .NET GC caps its heap below the container limit and would throw
+    /// OutOfMemoryException inside the process, whereas native allocations grow until the kernel kills the
+    /// container (exit 137), which is the fault this mode simulates.
+    /// </summary>
     public void LeakOnRequest()
     {
         if (MemoryLeak)
         {
-            var block = new byte[2 * 1024 * 1024];
-            Random.Shared.NextBytes(block); // touch the pages so they count against the cgroup
+            var block = Marshal.AllocHGlobal(LeakBlockBytes);
+            Marshal.Copy(LeakFill, 0, block, LeakBlockBytes); // touch the pages so they count against the cgroup
             lock (Leak)
             {
                 Leak.Add(block);
             }
         }
+    }
+
+    private static byte[] RandomFill()
+    {
+        var fill = new byte[LeakBlockBytes];
+        Random.Shared.NextBytes(fill);
+        return fill;
     }
 
     /// <summary>Simulates an expensive pricing calculation: ~150 ms of CPU per order.</summary>

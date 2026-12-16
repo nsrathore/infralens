@@ -106,12 +106,12 @@ resource "aws_ecs_service" "api" {
   depends_on = [aws_lb_listener.http, aws_ecs_cluster_capacity_providers.main]
 }
 
-# ---------- autoscaling (incident autoscaling-capped sets max = 1) ----------
+# ---------- autoscaling (incident autoscaling-capped sets max = 1; sqs-visibility-too-short sets min = 2) ----------
 resource "aws_appautoscaling_target" "api" {
   service_namespace  = "ecs"
   resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.api.name}"
   scalable_dimension = "ecs:service:DesiredCount"
-  min_capacity       = 1
+  min_capacity       = var.autoscaling_min
   max_capacity       = var.autoscaling_max
 }
 
