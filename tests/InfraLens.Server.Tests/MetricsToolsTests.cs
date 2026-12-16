@@ -108,28 +108,58 @@ public class MetricsToolsTests
         Assert.Equal("no data", empty.Status);
         Assert.Null(empty.Maximum);
         Assert.Null(empty.Latest);
-        Assert.Empty(empty.Points);
+        Assert.Empty(empty.Values);
+        Assert.Null(empty.ValuesFrom);
         var zero = result.Series.Single(s => s.Metric == "NumberOfMessagesSent");
         Assert.Equal("ok", zero.Status);
         Assert.Equal(0, zero.Maximum);
     }
 
     [Fact]
-    public async Task At_most_30_points_are_returned_but_the_summary_covers_all()
+    public async Task At_most_30_values_are_returned_but_the_summary_covers_all()
     {
-        var values = Enumerable.Range(1, 45).Select(i => (double)i).ToArray();
+        // 12:00:30 minus 30 minutes, aligned down to the minute, is 11:30: 31 one-minute slots up to now.
+        _time.Now = new DateTimeOffset(2026, 12, 15, 12, 0, 30, TimeSpan.Zero);
+        var values = Enumerable.Range(1, 31).Select(i => (double)i).ToArray();
         MetricsReturn(stat => stat.Metric.MetricName == "CPUUtilization" && stat.Stat == "Average" ? values : []);
 
-        var result = await _tools.Query("ecs", 45, cancellationToken: Ct);
+        var result = await _tools.Query("ecs", 30, cancellationToken: Ct);
 
         var cpu = result.Series.Single(s => s.Metric == "CPUUtilization" && s.Stat == "Average");
-        Assert.Equal(MetricsTools.MaxPoints, cpu.Points.Count);
-        Assert.Equal(16, cpu.Points[0].Value);   // the 30 most recent: 16..45
-        Assert.Equal(45, cpu.Latest);
-        Assert.Equal(1, cpu.Minimum);            // summary still sees the whole window
+        Assert.Equal(MetricsTools.MaxPoints, cpu.Values.Count);
+        Assert.Equal(2, cpu.Values[0]);           // the 30 most recent: 2..31
+        Assert.Equal(new DateTime(2026, 12, 15, 11, 31, 0, DateTimeKind.Utc), cpu.ValuesFrom);
+        Assert.Equal(31, cpu.Latest);
+        Assert.Equal(1, cpu.Minimum);             // summary still sees the whole window
         await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.MetricDataQueries.All(q =>
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ClusterName" && d.Value == "infralens-sandbox") &&
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ServiceName" && d.Value == "infralens-api"))),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Missing_periods_are_null_so_unpublished_minutes_show()
+    {
+        // Points at 11:55 and 11:57 only; 11:56 is a gap and 11:58-11:59 are not published yet.
+        var start = new DateTime(2026, 12, 15, 11, 55, 0, DateTimeKind.Utc);
+        _cloudWatch.GetMetricDataAsync(Arg.Any<GetMetricDataRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ci => new GetMetricDataResponse
+            {
+                MetricDataResults = ci.Arg<GetMetricDataRequest>().MetricDataQueries.Select(q => new MetricDataResult
+                {
+                    Id = q.Id,
+                    Timestamps = [start, start.AddMinutes(2)],
+                    Values = [5, 7],
+                }).ToList(),
+            });
+
+        var result = await _tools.Query("ecs", 5, cancellationToken: Ct);
+
+        var memory = result.Series.Single(s => s.Metric == "MemoryUtilization" && s.Stat == "Maximum");
+        Assert.Equal(start, memory.ValuesFrom);
+        Assert.Equal([5, null, 7, null, null], memory.Values);
+        Assert.Equal(start.AddMinutes(2), memory.LatestAt);
+        await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.StartTime == start),
             Arg.Any<CancellationToken>());
     }
 

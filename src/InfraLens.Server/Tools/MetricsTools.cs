@@ -7,16 +7,17 @@ using ModelContextProtocol.Server;
 
 namespace InfraLens.Server.Tools;
 
-public sealed record MetricPoint(DateTime At, double Value);
-
 /// <summary>
 /// One statistic of one metric for one resource. Status "no data" means CloudWatch returned no datapoints at all,
 /// which is different from datapoints that are 0; the summary fields are then null.
+/// <see cref="Values"/> holds one entry per period starting at <see cref="ValuesFrom"/>, oldest first, null where
+/// CloudWatch has no datapoint for that period: a compact series whose gaps (including not-yet-published recent
+/// periods) stay visible.
 /// </summary>
 public sealed record MetricSeries(
     string Resource, string Metric, string Stat, string Unit, string Status,
     double? Minimum, double? Average, double? Maximum, double? Latest, DateTime? LatestAt,
-    IReadOnlyList<MetricPoint> Points);
+    DateTime? ValuesFrom, IReadOnlyList<double?> Values);
 
 public sealed record MetricsResult(
     string Preset, DateTimeOffset From, DateTimeOffset To, int PeriodSeconds, IReadOnlyList<MetricSeries> Series);
@@ -62,13 +63,16 @@ public sealed class MetricsTools(
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
     [Description("""
-        CloudWatch metrics for one preset, each with unit, min/avg/max, latest value and up to 30 points.
+        CloudWatch metrics for one preset, each with unit, min/avg/max, latest value and up to 30 values.
         alb: RequestCount, TargetResponseTime (Average, p95), HTTPCode_ELB_5XX/504 and HTTPCode_Target_5XX/4XX counts.
         ecs: CPUUtilization and MemoryUtilization (Average, Maximum) per service.
         sqs: messages visible, age of oldest message, messages sent and deleted, per queue.
         Use for trends in traffic, latency, error counts, CPU and memory, and queue activity.
         A series with no datapoints has status "no data", which is not the same as 0: CloudWatch publishes some of
         these metrics only when there is traffic or a non-zero count.
+        values: one per period from valuesFrom, oldest first; null means CloudWatch has no datapoint for that period.
+        CloudWatch publishes datapoints a few minutes after the period ends, so the newest periods are often still
+        null; latestAt is the newest datapoint it has published.
         """)]
     public async Task<MetricsResult> Query(
         [Description("Preset: alb, ecs or sqs.")] string preset,
@@ -93,7 +97,7 @@ public sealed class MetricsTools(
         var window = scope.Window(minutesBack);
         var period = PeriodFor(window);
         var to = time.GetUtcNow();
-        var from = to - window;
+        var from = AlignDown(to - window, period);
 
         var queries = new List<(string Id, string Resource, MetricSpec Spec, MetricStat Stat)>();
         foreach (var name in resources)
@@ -123,7 +127,7 @@ public sealed class MetricsTools(
             }
         }
 
-        var points = queries.ToDictionary(q => q.Id, _ => new List<MetricPoint>());
+        var points = queries.ToDictionary(q => q.Id, _ => new List<(DateTime At, double Value)>());
         string? next = null;
         do
         {
@@ -140,14 +144,14 @@ public sealed class MetricsTools(
             {
                 if (result.Id is not null && points.TryGetValue(result.Id, out var list))
                 {
-                    list.AddRange((result.Timestamps ?? []).Zip(result.Values ?? [], (t, v) => new MetricPoint(t, v)));
+                    list.AddRange((result.Timestamps ?? []).Zip(result.Values ?? [], (t, v) => (t, v)));
                 }
             }
             next = response.NextToken;
         }
         while (!string.IsNullOrEmpty(next));
 
-        var series = queries.Select(q => Summarize(q.Resource, q.Spec, points[q.Id])).ToList();
+        var series = queries.Select(q => Summarize(q.Resource, q.Spec, points[q.Id], from, to, period)).ToList();
         return new MetricsResult(preset, from, to, period, series);
     }
 
@@ -161,20 +165,38 @@ public sealed class MetricsTools(
         return Math.Max(60, (seconds + 59) / 60 * 60);
     }
 
-    private static MetricSeries Summarize(string resource, MetricSpec spec, List<MetricPoint> all)
+    /// <summary>Rounds down to a whole period since the Unix epoch, which is how CloudWatch aligns its datapoints.</summary>
+    internal static DateTimeOffset AlignDown(DateTimeOffset at, int periodSeconds) =>
+        DateTimeOffset.FromUnixTimeSeconds(at.ToUnixTimeSeconds() / periodSeconds * periodSeconds);
+
+    private static MetricSeries Summarize(
+        string resource, MetricSpec spec, List<(DateTime At, double Value)> all,
+        DateTimeOffset from, DateTimeOffset to, int period)
     {
         if (all.Count == 0)
         {
-            return new MetricSeries(resource, spec.Name, spec.Stat, spec.Unit, "no data", null, null, null, null, null, []);
+            return new MetricSeries(resource, spec.Name, spec.Stat, spec.Unit, "no data",
+                null, null, null, null, null, null, []);
         }
 
-        // Summary over the whole window; the point list keeps only the most recent MaxPoints.
+        // One slot per period in [from, to); the summary covers every datapoint, the values only the last MaxPoints.
+        var slots = new double?[(int)Math.Ceiling((to - from).TotalSeconds / period)];
+        foreach (var (at, value) in all)
+        {
+            var index = (int)Math.Floor((new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)) - from).TotalSeconds / period);
+            if (index >= 0 && index < slots.Length)
+            {
+                slots[index] = Math.Round(value, 4);
+            }
+        }
+        var skipped = Math.Max(0, slots.Length - MaxPoints);
+
         var ordered = all.OrderBy(p => p.At).ToList();
         var last = ordered[^1];
         return new MetricSeries(
             resource, spec.Name, spec.Stat, spec.Unit, "ok",
-            ordered.Min(p => p.Value), Math.Round(ordered.Average(p => p.Value), 4), ordered.Max(p => p.Value),
-            last.Value, last.At,
-            ordered.TakeLast(MaxPoints).ToList());
+            Math.Round(ordered.Min(p => p.Value), 4), Math.Round(ordered.Average(p => p.Value), 4),
+            Math.Round(ordered.Max(p => p.Value), 4), Math.Round(last.Value, 4), last.At,
+            from.AddSeconds((double)skipped * period).UtcDateTime, slots.Skip(skipped).ToList());
     }
 }

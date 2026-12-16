@@ -7,7 +7,7 @@ using ModelContextProtocol.Server;
 
 namespace InfraLens.Server.Tools;
 
-public sealed record LogGroupInfo(string Name, long StoredBytes, int? RetentionDays);
+public sealed record LogGroupInfo(string Name, int? RetentionDays);
 
 public sealed record LogQueryResult(
     string LogGroup,
@@ -21,6 +21,7 @@ public sealed record LogQueryResult(
 public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, TimeProvider time)
 {
     private const int MaxRows = 200;
+    internal const int MaxValueChars = 300;
     private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(25);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -36,7 +37,7 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
             var response = await logs.DescribeLogGroupsAsync(
                 new DescribeLogGroupsRequest { LogGroupNamePrefix = prefix, Limit = 50 }, cancellationToken);
             groups.AddRange((response.LogGroups ?? []).Select(g =>
-                new LogGroupInfo(g.LogGroupName, g.StoredBytes ?? 0, g.RetentionInDays)));
+                new LogGroupInfo(g.LogGroupName, g.RetentionInDays)));
         }
         return groups;
     }
@@ -47,8 +48,11 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
     [Description("""
         Runs a CloudWatch Logs Insights query against one log group and returns the rows.
         Example query: fields @timestamp, LogLevel, Message, Exception | filter LogLevel = "Error" | sort @timestamp desc
-        .NET JSON logs use PascalCase fields (LogLevel, Message, Exception, Category); field names are case-sensitive.
-        Keep windows short and add filters; output is capped.
+        Field names are case-sensitive. .NET JSON logs use LogLevel, Message, Exception and Category, but not every
+        line is .NET JSON: a field that comes back empty may be named differently, and @message always holds the raw line.
+        The time window is minutesBack, counted back from now. To narrow it further inside the query, compare
+        @timestamp with epoch milliseconds; a date string matches nothing.
+        Values longer than 300 characters are shortened. Keep windows short and add filters; output is capped.
         """)]
     public async Task<LogQueryResult> Query(
         [Description("Full log group name, e.g. /ecs/infralens-sandbox/api")] string logGroup,
@@ -88,7 +92,7 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
                     .Select(fields => (IReadOnlyDictionary<string, string>)(fields ?? [])
                         .Where(f => f.Field is not null && f.Field != "@ptr")
                         .GroupBy(f => f.Field!)
-                        .ToDictionary(g => g.Key, g => g.First().Value ?? ""))
+                        .ToDictionary(g => g.Key, g => Shorten(g.First().Value ?? "")))
                     .ToList();
                 return new LogQueryResult(logGroup, query, from, to, rows.Count, rows);
             }
@@ -108,6 +112,10 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
             await Task.Delay(PollInterval, time, cancellationToken);
         }
     }
+
+    /// <summary>Keeps one long value (a stack trace, a request dump) from using up the output cap for the whole result.</summary>
+    internal static string Shorten(string value) =>
+        value.Length <= MaxValueChars ? value : $"{value[..MaxValueChars]}… [{value.Length - MaxValueChars} more chars]";
 
     [McpServerTool(Name = "logs_recent_errors", Title = "Recent errors and warnings",
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
