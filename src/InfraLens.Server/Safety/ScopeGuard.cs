@@ -53,6 +53,25 @@ public sealed class ScopeGuard(IOptions<InfraLensOptions> options)
         return service;
     }
 
+    public IReadOnlyList<string> Services => _o.AllowedServices;
+
+    public IReadOnlyList<string> LoadBalancers => _o.AllowedLoadBalancers;
+
+    public IReadOnlyList<string> Queues => _o.AllowedQueues;
+
+    public string LoadBalancer(string name) => Allowed(name, _o.AllowedLoadBalancers, "Load balancer", "load balancers");
+
+    public string Queue(string name) => Allowed(name, _o.AllowedQueues, "Queue", "queues");
+
+    private static string Allowed(string name, string[] allowed, string what, string plural)
+    {
+        if (!allowed.Contains(name, StringComparer.Ordinal))
+        {
+            throw new McpException($"{what} '{name}' is out of scope. Allowed {plural}: {string.Join(", ", allowed)}.");
+        }
+        return name;
+    }
+
     /// <summary>Clamps a look-back window to [1, MaxWindowMinutes].</summary>
     public TimeSpan Window(int minutesBack) =>
         TimeSpan.FromMinutes(Math.Clamp(minutesBack, 1, _o.MaxWindowMinutes));

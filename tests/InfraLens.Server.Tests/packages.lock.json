@@ -384,6 +384,7 @@
           "AWSSDK.CloudWatchLogs": "[4.0.105, )",
           "AWSSDK.DynamoDBv2": "[4.0.107, )",
           "AWSSDK.ECS": "[4.0.101, )",
+          "AWSSDK.ElasticLoadBalancingV2": "[4.0.101.22, )",
           "AWSSDK.Extensions.NETCore.Setup": "[4.0.101.4, )",
           "AWSSDK.SecurityToken": "[4.0.101.3, )",
           "ModelContextProtocol.AspNetCore": "[2.2.0, )",
@@ -435,6 +436,15 @@
         "contentHash": "P5NT9emCfn2Iz2TGdvwGY3H/UwwfPhnowkwE6AUW2im9NtNJfbx93W34D7h2J/kMNYYwvIN6x01AidcHEe4uag==",
         "dependencies": {
           "AWSSDK.Core": "[4.0.100.3, 5.0.0)"
+        }
+      },
+      "AWSSDK.ElasticLoadBalancingV2": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.101.22, )",
+        "resolved": "4.0.101.22",
+        "contentHash": "RzcCTeh8wRIkssgiMq+KwDp4/2caJVCkJHhzbOPW0WIv0kqQEJZ7jijkQ5VqYFIWQiqOW5CypVWvXxtOEEjDJA==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
         }
       },
       "AWSSDK.Extensions.NETCore.Setup": {

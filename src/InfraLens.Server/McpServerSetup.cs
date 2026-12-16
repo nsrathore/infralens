@@ -4,8 +4,10 @@ using Amazon.CloudWatch;
 using Amazon.CloudWatchLogs;
 using Amazon.DynamoDBv2;
 using Amazon.ECS;
+using Amazon.ElasticLoadBalancingV2;
 using InfraLens.Server.Audit;
 using InfraLens.Server.Safety;
+using InfraLens.Server.Tools;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -36,6 +38,8 @@ public static class McpServerSetup
         services.AddAWSService<IAmazonCloudWatch>();
         services.AddAWSService<IAmazonECS>();
         services.AddAWSService<IAmazonApplicationAutoScaling>();
+        services.AddAWSService<IAmazonElasticLoadBalancingV2>();
+        services.AddSingleton<LoadBalancerDimensions>();
 
         services.AddSingleton<StderrAuditSink>();
         if (string.IsNullOrWhiteSpace(options.AuditTableName))

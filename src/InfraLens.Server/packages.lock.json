@@ -48,6 +48,15 @@
           "AWSSDK.Core": "[4.0.100.3, 5.0.0)"
         }
       },
+      "AWSSDK.ElasticLoadBalancingV2": {
+        "type": "Direct",
+        "requested": "[4.0.101.22, )",
+        "resolved": "4.0.101.22",
+        "contentHash": "RzcCTeh8wRIkssgiMq+KwDp4/2caJVCkJHhzbOPW0WIv0kqQEJZ7jijkQ5VqYFIWQiqOW5CypVWvXxtOEEjDJA==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
+        }
+      },
       "AWSSDK.Extensions.NETCore.Setup": {
         "type": "Direct",
         "requested": "[4.0.101.4, )",

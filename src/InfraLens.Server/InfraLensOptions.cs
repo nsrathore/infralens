@@ -15,6 +15,12 @@ public sealed class InfraLensOptions
     /// <summary>ECS services inside <see cref="ClusterName"/> that tools may read.</summary>
     public string[] AllowedServices { get; set; } = ["infralens-api"];
 
+    /// <summary>Application load balancers (by name) whose metrics and target health tools may read.</summary>
+    public string[] AllowedLoadBalancers { get; set; } = ["infralens-sandbox"];
+
+    /// <summary>SQS queues (by name) whose metrics and attributes tools may read.</summary>
+    public string[] AllowedQueues { get; set; } = ["infralens-orders", "infralens-orders-dlq", "infralens-orders-legacy"];
+
     /// <summary>Task definition families tools may read.</summary>
     public string TaskFamilyPrefix { get; set; } = "infralens-";
 
