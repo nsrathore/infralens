@@ -46,7 +46,8 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
     [ToolTier(ToolTier.Read)]
     [Description("""
         Runs a CloudWatch Logs Insights query against one log group and returns the rows.
-        Example query: fields @timestamp, level, message | filter level = "Error" | sort @timestamp desc
+        Example query: fields @timestamp, LogLevel, Message, Exception | filter LogLevel = "Error" | sort @timestamp desc
+        .NET JSON logs use PascalCase fields (LogLevel, Message, Exception, Category); field names are case-sensitive.
         Keep windows short and add filters; output is capped.
         """)]
     public async Task<LogQueryResult> Query(
@@ -111,16 +112,18 @@ public sealed class LogsTools(IAmazonCloudWatchLogs logs, ScopeGuard scope, Time
     [McpServerTool(Name = "logs_recent_errors", Title = "Recent errors and warnings",
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
-    [Description("Shortcut: the most frequent error and warning messages in a log group, with counts and last-seen time. Good first look; follow up with logs_query.")]
+    [Description("Shortcut: the most frequent error and warning messages in a log group, with the start of the exception, counts and last-seen time. Good first look; follow up with logs_query.")]
     public Task<LogQueryResult> RecentErrors(
         [Description("How far back to search, in minutes (1-1440).")] int minutesBack = 30,
         [Description("Log group; defaults to the API's log group.")] string? logGroup = null,
         CancellationToken cancellationToken = default)
     {
+        // Message/Exception: .NET's JSON console logger (PascalCase). message: hand-written JSON lines. @message: plain text.
+        // The message alone is often just "An unhandled exception was thrown"; the exception's first line says what threw.
         const string query = """
-            fields @timestamp, coalesce(message, @message) as msg
+            fields @timestamp, coalesce(Message, message, @message) as msg, substr(Exception, 0, 200) as exception
             | filter @message like /(?i)(error|exception|fatal|warn|timeout|throttl|denied|oom|killed)/
-            | stats count(*) as hits, latest(@timestamp) as last_seen by msg
+            | stats count(*) as hits, latest(@timestamp) as last_seen by msg, exception
             | sort hits desc
             """;
         return Query(logGroup ?? scope.DefaultLogGroup, query, minutesBack, 25, cancellationToken);
