@@ -97,11 +97,12 @@ scenarios:
     difficulty: easy
     inject:
       tfvars: { omit_env: [ORDERS_TABLE] }
-    report: The orders API has been down since the last Terraform apply. Tasks restart every minute or so.
+    report: Our change from the last Terraform apply never went live. New tasks keep starting and stopping every minute or so.
     ground_truth:
       root_cause: >-
         ORDERS_TABLE is missing from the task definition environment. The app refuses to start
-        ("Required environment variable 'ORDERS_TABLE' is not set") and the essential container exits.
+        ("Required environment variable 'ORDERS_TABLE' is not set") and the essential container exits,
+        so the deployment never completes; the old revision keeps serving traffic and ECS retries forever.
       must_mention:
         - [ORDERS_TABLE]
         - [environment variable, env var, not set, missing]
@@ -115,12 +116,12 @@ scenarios:
     inject:
       tfvars:
         api_key_secret_arn_override: "arn:aws:secretsmanager:{region}:{account_id}:secret:infralens/api-key-old"
-    report: New tasks never reach RUNNING after a secrets cleanup last night. The service has zero running tasks.
+    report: Since a secrets cleanup last night, our latest deployment is stuck. New tasks never reach RUNNING.
     ground_truth:
       root_cause: >-
         The task definition's API_KEY secret points at infralens/api-key-old, which no longer exists.
-        Tasks fail during provisioning with ResourceInitializationError before the container starts,
-        so there are no app logs at all.
+        New tasks fail during provisioning with ResourceInitializationError before the container starts,
+        so they write no app logs; the deployment never completes and the old revision keeps serving traffic.
       must_mention:
         - [secret, Secrets Manager]
         - [api-key-old, does not exist, not found, ResourceInitializationError, wrong ARN]

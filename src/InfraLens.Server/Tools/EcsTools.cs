@@ -88,7 +88,7 @@ public sealed class EcsTools(IAmazonECS ecs, IAmazonApplicationAutoScaling autos
     [McpServerTool(Name = "ecs_stopped_tasks", Title = "Recently stopped tasks",
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
-    [Description("Recently stopped tasks for a service with stop code, stopped reason and each container's exit code. Explains crash loops, OOM kills (exit 137), failed health checks and image pull errors. ECS keeps stopped tasks for about an hour.")]
+    [Description("Recently stopped tasks for a service with stop code, stopped reason and each container's exit code and reason. ECS keeps stopped tasks for about an hour.")]
     public async Task<IReadOnlyList<StoppedTask>> ListStoppedTasks(
         [Description("Service name, e.g. infralens-api")] string service,
         [Description("Maximum tasks to return (1-20).")] int limit = 10,

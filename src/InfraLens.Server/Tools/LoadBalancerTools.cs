@@ -29,13 +29,9 @@ public sealed class LoadBalancerTools(IAmazonElasticLoadBalancingV2 elb, LoadBal
     [ToolTier(ToolTier.Read)]
     [Description("""
         For the load balancer: its idle timeout, and for each target group the port, health check settings
-        (path, port, expected codes, interval, timeout, thresholds) and every registered target's state, reason and description.
-        Use when the ALB returns 5XX/504 or tasks are replaced for failing health checks.
-        Target.Timeout: the health check gets no answer (blocked traffic, wrong port, or the app is not listening yet).
-        Target.ResponseCodeMismatch: the app answers with an unexpected code (usually a wrong health check path).
-        Compare the health check and target group port with the container's PORT from ecs_task_definition.
-        Requests slower than the idle timeout get a 504 from the ALB even though the app finishes and logs success.
-        No targets registered means no tasks are running behind it.
+        (protocol, path, port, expected codes, interval, timeout, thresholds) and every registered target's state,
+        reason code and description as Elastic Load Balancing reports them.
+        Use for questions about the load balancer, its targets and their health checks.
         """)]
     public async Task<LoadBalancerHealth> DescribeTargetHealth(
         [Description("Load balancer name. Default: the sandbox load balancer.")] string? loadBalancer = null,

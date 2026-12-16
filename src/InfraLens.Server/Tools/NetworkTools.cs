@@ -30,10 +30,9 @@ public sealed class NetworkTools(IAmazonECS ecs, IAmazonElasticLoadBalancingV2 e
     [ToolTier(ToolTier.Read)]
     [Description("""
         Inbound rules of the ECS service's security groups, the load balancer's security group ids, and the container
-        ports the load balancer sends traffic to. Rules from the load balancer's security group are marked fromLoadBalancer.
-        Use when health checks time out (Target.Timeout in elb_target_health) or requests never reach the tasks:
-        the service needs an inbound rule from the load balancer's security group (or a CIDR covering it) on the
-        container port. No such rule means the security group is blocking the load balancer.
+        ports the load balancer sends traffic to. Rules whose source is the load balancer's security group are marked
+        fromLoadBalancer.
+        Use for questions about network reachability between the load balancer and the tasks.
         """)]
     public async Task<NetworkIngressResult> IngressRules(
         [Description("Service name, e.g. infralens-api. Default: the sandbox service.")] string? service = null,

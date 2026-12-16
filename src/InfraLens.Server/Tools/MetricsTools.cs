@@ -66,9 +66,9 @@ public sealed class MetricsTools(
         alb: RequestCount, TargetResponseTime (Average, p95), HTTPCode_ELB_5XX/504 and HTTPCode_Target_5XX/4XX counts.
         ecs: CPUUtilization and MemoryUtilization (Average, Maximum) per service.
         sqs: messages visible, age of oldest message, messages sent and deleted, per queue.
-        Use it to prove load, saturation and backlog: CPU pinned at 100%, 5XX/504 spikes, latency, a queue that only grows.
-        Status "no data" is not 0. The ALB publishes nothing when there is no traffic, so RequestCount with no data
-        means no requests reached it; HTTPCode_* counts are only published when non-zero, so no data there means none.
+        Use for trends in traffic, latency, error counts, CPU and memory, and queue activity.
+        A series with no datapoints has status "no data", which is not the same as 0: CloudWatch publishes some of
+        these metrics only when there is traffic or a non-zero count.
         """)]
     public async Task<MetricsResult> Query(
         [Description("Preset: alb, ecs or sqs.")] string preset,

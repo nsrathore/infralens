@@ -32,14 +32,11 @@ public sealed class QueueTools(IAmazonSQS sqs, IAmazonCloudWatch cloudWatch, Sco
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
     [Description("""
-        For each in-scope SQS queue (the orders queue, its dead-letter queue and the legacy queue): APPROXIMATE messages
-        waiting and in flight (SQS only estimates these), approximate age of the oldest message (from CloudWatch, latest
+        For each in-scope SQS queue: APPROXIMATE messages waiting and in flight (SQS only estimates these), approximate age of the oldest message (from CloudWatch, latest
         point in the last 15 minutes; left out when CloudWatch has no recent data), visibility timeout, dead-letter queue
         and max receive count (left out when no redrive policy is set).
-        Use when work is accepted but never processed, or messages are retried or dead-lettered:
-        a queue that only grows while its consumer is idle (for example the legacy queue nobody reads), a visibility
-        timeout shorter than processing time, or messages piling up in the dead-letter queue.
         missingQueues lists in-scope queues that do not exist.
+        Use for questions about queues, their consumers and dead-letter handling.
         """)]
     public async Task<QueueStatsResult> Stats(
         [Description("Optional: one queue name. Default: every in-scope queue.")] string? queue = null,
