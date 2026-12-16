@@ -57,6 +57,38 @@ public class RedactorTests
         const string line = "GET /orders/42 returned 503 after 2004 ms";
         Assert.Equal(line, Redactor.Redact(line));
     }
+
+    // The bad-secret-arn incident: the ARN is the whole diagnosis, and it names the secret without containing it.
+    [Fact]
+    public void Resource_initialization_error_for_a_missing_secret_passes_through()
+    {
+        const string reason =
+            "ResourceInitializationError: unable to pull secrets or registry auth: execution resource retrieval failed: " +
+            "unable to retrieve secret from asm: service call has been retried 1 time(s): failed to fetch secret " +
+            "arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-old from secrets manager: " +
+            "operation error Secrets Manager: GetSecretValue, https response error StatusCode: 400, " +
+            "RequestID: 4c1b2f8e-0d3a-4b7e-9a51-2e6f0c9d8a77, ResourceNotFoundException: " +
+            "Secrets Manager can't find the specified secret.";
+
+        Assert.Equal(reason, Redactor.Redact(reason));
+    }
+
+    [Fact]
+    public void Secret_refs_list_passes_through()
+    {
+        const string json =
+            """{"secretRefs":[{"name":"API_KEY","valueFrom":"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-AbC123"}]}""";
+
+        Assert.Equal(json, Redactor.Redact(json));
+    }
+
+    [Fact]
+    public void Secret_next_to_an_arn_is_still_masked()
+    {
+        var output = Redactor.Redact("arn:aws:secretsmanager:us-east-2:1:secret:x token=hunter2");
+
+        Assert.Equal("arn:aws:secretsmanager:us-east-2:1:secret:x token=" + Redactor.Mask, output);
+    }
 }
 
 public class OutputBudgetTests

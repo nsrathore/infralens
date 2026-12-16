@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Amazon.ECS;
 using Amazon.ECS.Model;
 using InfraLens.Server.Safety;
@@ -71,5 +72,45 @@ public class EcsToolsTests
             .Returns(new ListTasksResponse { TaskArns = [] });
 
         Assert.Empty(await _tools.ListStoppedTasks("infralens-api", cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Task_definition_returns_secret_names_with_their_arns_and_they_survive_redaction()
+    {
+        const string oldArn = "arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-old";
+        _ecs.DescribeTaskDefinitionAsync(Arg.Any<DescribeTaskDefinitionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new DescribeTaskDefinitionResponse
+            {
+                TaskDefinition = new TaskDefinition
+                {
+                    Family = "infralens-api",
+                    Revision = 9,
+                    ContainerDefinitions =
+                    [
+                        new ContainerDefinition
+                        {
+                            Name = "api",
+                            Secrets =
+                            [
+                                new Secret { Name = "DB_PASSWORD", ValueFrom = "arn:aws:ssm:us-east-2:123456789012:parameter/infralens/db" },
+                                new Secret { Name = "API_KEY", ValueFrom = oldArn },
+                            ],
+                        },
+                    ],
+                },
+            });
+
+        var td = await _tools.DescribeTaskDefinition("infralens-api:9", TestContext.Current.CancellationToken);
+
+        var refs = Assert.Single(td.Containers).SecretRefs;
+        Assert.Equal(["API_KEY", "DB_PASSWORD"], refs.Select(r => r.Name));
+        Assert.Equal(oldArn, refs[0].ValueFrom);
+
+        // What the model actually receives: the tool result serialized by the MCP SDK, then redacted by the guard.
+        var json = JsonSerializer.Serialize(td, McpJsonUtilities.DefaultOptions);
+        var redacted = Redactor.Redact(json);
+        Assert.Equal(json, redacted);
+        Assert.Contains("\"secretRefs\"", redacted);
+        Assert.Contains(oldArn, redacted);
     }
 }

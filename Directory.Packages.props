@@ -2,6 +2,8 @@
   <!-- Central package management. Versions checked Oct 12, 2026; bump with `dotnet outdated`. -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <!-- Lets the "Security pins" group below override versions that arrive transitively. -->
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup Label="MCP">
     <PackageVersion Include="AWSSDK.SecurityToken" Version="4.0.101.3" />
@@ -21,6 +23,11 @@
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.17.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.17.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.17.0" />
+  </ItemGroup>
+  <ItemGroup Label="Security pins (transitive)">
+    <!-- AWSSDK.CloudWatch 4.0.x -> AWSSDK.Extensions.CborProtocol -> 9.0.5, which has GHSA-vmv3-wvjp-wqpj
+         (CVE-2026-118747, DoS). Fixed in 9.0.24. Drop this once the AWS SDK moves to 4.1.x (Cbor 11.0.1+). -->
+    <PackageVersion Include="System.Formats.Cbor" Version="9.0.24" />
   </ItemGroup>
   <ItemGroup Label="Testing">
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />

@@ -24,9 +24,12 @@ public sealed record StoppedTask(
     string? TaskId, string? TaskDefinition, string? StopCode, string? StoppedReason, DateTime? StartedAt,
     DateTime? StoppedAt, string? CapacityProvider, IReadOnlyList<ContainerExit> Containers);
 
+/// <summary>A secret's env var name and the Secrets Manager / SSM reference it resolves from. Never the value.</summary>
+public sealed record SecretRef(string Name, string? ValueFrom);
+
 public sealed record ContainerSpec(
     string? Name, string? Image, int? Cpu, int? MemoryHardMiB, int? MemorySoftMiB,
-    IReadOnlyList<string> EnvVarNames, IReadOnlyList<string> SecretNames, IReadOnlyList<string>? HealthCheck,
+    IReadOnlyList<string> EnvVarNames, IReadOnlyList<SecretRef> SecretRefs, IReadOnlyList<string>? HealthCheck,
     IReadOnlyList<int> ContainerPorts);
 
 public sealed record TaskDefinitionSummary(
@@ -114,7 +117,7 @@ public sealed class EcsTools(IAmazonECS ecs, ScopeGuard scope)
     [McpServerTool(Name = "ecs_task_definition", Title = "Task definition summary",
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
-    [Description("Image, CPU/memory, health check, ports and the NAMES of environment variables and secrets for a task definition. Values are never returned at this tier. Compare two revisions to see what a deployment changed.")]
+    [Description("Image, CPU/memory, health check, ports, the NAMES of environment variables, and each secret's name with the ARN it points to (secretRefs) for a task definition. Values are never returned at this tier. Compare two revisions to see what a deployment changed.")]
     public async Task<TaskDefinitionSummary> DescribeTaskDefinition(
         [Description("Family, family:revision, or ARN, e.g. infralens-api:7")] string taskDefinition,
         CancellationToken cancellationToken = default)
@@ -129,7 +132,8 @@ public sealed class EcsTools(IAmazonECS ecs, ScopeGuard scope)
             (td.ContainerDefinitions ?? []).Select(c => new ContainerSpec(
                 c.Name, c.Image, c.Cpu, c.Memory, c.MemoryReservation,
                 (c.Environment ?? []).Select(e => e.Name).OfType<string>().Order().ToList(),
-                (c.Secrets ?? []).Select(s => s.Name).OfType<string>().Order().ToList(),
+                (c.Secrets ?? []).Where(s => s.Name is not null)
+                    .Select(s => new SecretRef(s.Name, s.ValueFrom)).OrderBy(s => s.Name, StringComparer.Ordinal).ToList(),
                 c.HealthCheck?.Command,
                 (c.PortMappings ?? []).Select(p => p.ContainerPort ?? 0).ToList())).ToList());
     }

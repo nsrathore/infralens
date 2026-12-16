@@ -16,7 +16,9 @@ public static partial class Redactor
 
         text = AwsAccessKeyId().Replace(text, Mask);
         text = BearerToken().Replace(text, "Bearer " + Mask);
-        text = SecretAssignment().Replace(text, m => $"{m.Groups["key"].Value}{m.Groups["sep"].Value}{Mask}");
+        text = SecretAssignment().Replace(text, m => m.Groups["arn"].Success
+            ? m.Value
+            : $"{m.Groups["key"].Value}{m.Groups["sep"].Value}{Mask}");
         text = AnthropicKey().Replace(text, Mask);
         return text;
     }
@@ -28,8 +30,10 @@ public static partial class Redactor
     private static partial Regex BearerToken();
 
     // password=..., "apiKey": "...", secret: ..., token=...
+    // ARNs are matched first and left alone: they name a secret (arn:aws:secretsmanager:...:secret:x) without
+    // containing it, and masking them hides the evidence. "secretRefs" is ecs_task_definition's name→ARN list.
     [GeneratedRegex(
-        @"(?<key>""?\b[\w-]*(password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w-]*""?)(?<sep>\s*[:=]\s*)(""[^""]*""|[^\s,;}]+)",
+        @"(?<arn>arn:aws[\w-]*:[^\s""',]+)|(?<key>""?\b(?!secretRefs\b)[\w-]*(password|passwd|secret|token|api[_-]?key|connection[_-]?string)[\w-]*""?)(?<sep>\s*[:=]\s*)(""[^""]*""|[^\s,;}]+)",
         RegexOptions.IgnoreCase)]
     private static partial Regex SecretAssignment();
 
