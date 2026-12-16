@@ -38,8 +38,8 @@
       },
       "AWSSDK.Core": {
         "type": "Transitive",
-        "resolved": "4.0.102.10",
-        "contentHash": "ngedi+19mHnszODbUrZLtpU6JeIXVbR/MxslGZPJIcC5YVZcJSZxasnde3+0iboQj9V9bKri7b8D+TXTrOW6Aw=="
+        "resolved": "4.0.103",
+        "contentHash": "DCOotOZU/uuGTJHyhdzDaISArck4hYC6Y9OzZM8/PI+G4AhtNaD1hszFG1Giwdpod0Sn7gxxlx6xUfcPKNeQ8Q=="
       },
       "AWSSDK.Extensions.CborProtocol": {
         "type": "Transitive",
@@ -379,6 +379,7 @@
       "infralens": {
         "type": "Project",
         "dependencies": {
+          "AWSSDK.ApplicationAutoScaling": "[4.0.100.25, )",
           "AWSSDK.CloudWatch": "[4.0.105, )",
           "AWSSDK.CloudWatchLogs": "[4.0.105, )",
           "AWSSDK.DynamoDBv2": "[4.0.107, )",
@@ -388,6 +389,15 @@
           "ModelContextProtocol.AspNetCore": "[2.2.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.17.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.17.0, )"
+        }
+      },
+      "AWSSDK.ApplicationAutoScaling": {
+        "type": "CentralTransitive",
+        "requested": "[4.0.100.25, )",
+        "resolved": "4.0.100.25",
+        "contentHash": "a2cVWdO4l2c5Cp4JTVD5oj3Gip6sa7itC5PjTtXMAx/83tweEDIB37LpxH/HEVtxg+v6vSlEGDP+pXMcaV/oVQ==",
+        "dependencies": {
+          "AWSSDK.Core": "[4.0.103, 5.0.0)"
         }
       },
       "AWSSDK.CloudWatch": {

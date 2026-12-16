@@ -17,6 +17,9 @@ public sealed class ScopeGuard(IOptions<InfraLensOptions> options)
 
     public string DefaultLogGroup => _o.DefaultLogGroup;
 
+    /// <summary>True only for env var names on the SafeEnvVars allowlist; everything else is name-only.</summary>
+    public bool IsSafeEnvVar(string name) => _o.SafeEnvVars.Contains(name, StringComparer.Ordinal);
+
     /// <summary>Accepts "family", "family:rev" or a full ARN whose family starts with the allowed prefix.</summary>
     public string TaskDefinition(string taskDefinition)
     {

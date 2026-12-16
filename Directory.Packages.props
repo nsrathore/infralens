@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup Label="AWS SDK v4 (collections default to null in v4: always coalesce)">
     <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup" Version="4.0.101.4" />
+    <PackageVersion Include="AWSSDK.ApplicationAutoScaling" Version="4.0.100.25" />
     <PackageVersion Include="AWSSDK.CloudWatchLogs" Version="4.0.105" />
     <PackageVersion Include="AWSSDK.CloudWatch" Version="4.0.105" />
     <PackageVersion Include="AWSSDK.ECS" Version="4.0.101" />

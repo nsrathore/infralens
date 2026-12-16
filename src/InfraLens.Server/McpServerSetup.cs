@@ -1,4 +1,5 @@
 using Amazon;
+using Amazon.ApplicationAutoScaling;
 using Amazon.CloudWatch;
 using Amazon.CloudWatchLogs;
 using Amazon.DynamoDBv2;
@@ -34,6 +35,7 @@ public static class McpServerSetup
         services.AddAWSService<IAmazonCloudWatchLogs>();
         services.AddAWSService<IAmazonCloudWatch>();
         services.AddAWSService<IAmazonECS>();
+        services.AddAWSService<IAmazonApplicationAutoScaling>();
 
         services.AddSingleton<StderrAuditSink>();
         if (string.IsNullOrWhiteSpace(options.AuditTableName))

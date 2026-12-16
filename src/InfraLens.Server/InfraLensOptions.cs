@@ -18,6 +18,12 @@ public sealed class InfraLensOptions
     /// <summary>Task definition families tools may read.</summary>
     public string TaskFamilyPrefix { get; set; } = "infralens-";
 
+    /// <summary>
+    /// Environment variables whose VALUES ecs_task_definition may return (exact, case-sensitive names). Every other
+    /// variable is returned by name only. Add only plain config that can never hold a credential.
+    /// </summary>
+    public string[] SafeEnvVars { get; set; } = ["PORT", "QUEUE_URL", "WORKER_QUEUE_URL", "WORK_SECONDS"];
+
     /// <summary>Log groups must start with one of these prefixes.</summary>
     public string[] AllowedLogGroupPrefixes { get; set; } = ["/ecs/infralens-sandbox/"];
 
