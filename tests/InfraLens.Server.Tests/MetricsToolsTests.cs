@@ -108,8 +108,7 @@ public class MetricsToolsTests
         Assert.Equal("no data", empty.Status);
         Assert.Null(empty.Maximum);
         Assert.Null(empty.Latest);
-        Assert.Empty(empty.Values);
-        Assert.Null(empty.ValuesFrom);
+        Assert.Empty(empty.Points);
         var zero = result.Series.Single(s => s.Metric == "NumberOfMessagesSent");
         Assert.Equal("ok", zero.Status);
         Assert.Equal(0, zero.Maximum);
@@ -126,15 +125,46 @@ public class MetricsToolsTests
         var result = await _tools.Query("ecs", 30, cancellationToken: Ct);
 
         var cpu = result.Series.Single(s => s.Metric == "CPUUtilization" && s.Stat == "Average");
-        Assert.Equal(MetricsTools.MaxPoints, cpu.Values.Count);
-        Assert.Equal(2, cpu.Values[0]);           // the 30 most recent: 2..31
-        Assert.Equal(new DateTime(2026, 12, 15, 11, 31, 0, DateTimeKind.Utc), cpu.ValuesFrom);
+        Assert.Equal(MetricsTools.MaxPoints, cpu.Points.Count);
+        Assert.Equal(2, cpu.Points[0].Value);           // the 30 most recent: 2..31
+        Assert.Equal(new DateTime(2026, 12, 15, 11, 31, 0, DateTimeKind.Utc), cpu.Points[0].At);
+        Assert.Equal(new DateTime(2026, 12, 15, 11, 32, 0, DateTimeKind.Utc), cpu.Points[1].At);
         Assert.Equal(31, cpu.Latest);
         Assert.Equal(1, cpu.Minimum);             // summary still sees the whole window
         await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.MetricDataQueries.All(q =>
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ClusterName" && d.Value == "infralens-sandbox") &&
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ServiceName" && d.Value == "infralens-api"))),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Each_point_carries_its_own_time_when_periods_are_longer_than_a_minute()
+    {
+        // The pilot's misread: with a 60-minute window the period is not 60s, so counting points as minutes put a
+        // spike at the wrong time. Each point must say when it is.
+        _cloudWatch.GetMetricDataAsync(Arg.Any<GetMetricDataRequest>(), Arg.Any<CancellationToken>())
+            .Returns(ci =>
+            {
+                var request = ci.Arg<GetMetricDataRequest>();
+                var period = request.MetricDataQueries[0].MetricStat.Period ?? 60;
+                var spike = request.StartTime!.Value.AddSeconds(10 * period);   // the 11th period, as CloudWatch aligns it
+                return new GetMetricDataResponse
+                {
+                    MetricDataResults = request.MetricDataQueries.Select(q => new MetricDataResult
+                    {
+                        Id = q.Id, Timestamps = [spike], Values = [91.9],
+                    }).ToList(),
+                };
+            });
+
+        var result = await _tools.Query("ecs", 60, cancellationToken: Ct);
+
+        Assert.True(result.PeriodSeconds > 60);
+        var memory = result.Series.Single(s => s.Metric == "MemoryUtilization" && s.Stat == "Maximum");
+        var peak = memory.Points.Single(p => p.Value == 91.9);
+        Assert.Equal(memory.LatestAt, peak.At);
+        Assert.All(memory.Points.Zip(memory.Points.Skip(1)),
+            pair => Assert.Equal(result.PeriodSeconds, (pair.Second.At - pair.First.At).TotalSeconds));
     }
 
     [Fact]
@@ -156,8 +186,9 @@ public class MetricsToolsTests
         var result = await _tools.Query("ecs", 5, cancellationToken: Ct);
 
         var memory = result.Series.Single(s => s.Metric == "MemoryUtilization" && s.Stat == "Maximum");
-        Assert.Equal(start, memory.ValuesFrom);
-        Assert.Equal([5, null, 7, null, null], memory.Values);
+        Assert.Equal([5, null, 7, null, null], memory.Points.Select(p => p.Value));
+        Assert.Equal(start, memory.Points[0].At);
+        Assert.Equal(start.AddSeconds(4 * result.PeriodSeconds), memory.Points[4].At);
         Assert.Equal(start.AddMinutes(2), memory.LatestAt);
         await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.StartTime == start),
             Arg.Any<CancellationToken>());

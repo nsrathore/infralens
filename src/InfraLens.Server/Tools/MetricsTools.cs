@@ -10,14 +10,17 @@ namespace InfraLens.Server.Tools;
 /// <summary>
 /// One statistic of one metric for one resource. Status "no data" means CloudWatch returned no datapoints at all,
 /// which is different from datapoints that are 0; the summary fields are then null.
-/// <see cref="Values"/> holds one entry per period starting at <see cref="ValuesFrom"/>, oldest first, null where
-/// CloudWatch has no datapoint for that period: a compact series whose gaps (including not-yet-published recent
-/// periods) stay visible.
+/// <see cref="Points"/> holds one entry per period, oldest first, each stamped with the start of its period and a
+/// null value where CloudWatch has no datapoint: gaps (including not-yet-published recent periods) stay visible, and
+/// no reader has to work out a point's time from its position and the period.
 /// </summary>
 public sealed record MetricSeries(
     string Resource, string Metric, string Stat, string Unit, string Status,
     double? Minimum, double? Average, double? Maximum, double? Latest, DateTime? LatestAt,
-    DateTime? ValuesFrom, IReadOnlyList<double?> Values);
+    IReadOnlyList<MetricPoint> Points);
+
+/// <summary>One period of a series: its start time (UTC) and value, null when CloudWatch has no datapoint.</summary>
+public sealed record MetricPoint(DateTime At, double? Value);
 
 public sealed record MetricsResult(
     string Preset, DateTimeOffset From, DateTimeOffset To, int PeriodSeconds, IReadOnlyList<MetricSeries> Series);
@@ -63,14 +66,15 @@ public sealed class MetricsTools(
         ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [ToolTier(ToolTier.Read)]
     [Description("""
-        CloudWatch metrics for one preset, each with unit, min/avg/max, latest value and up to 30 values.
+        CloudWatch metrics for one preset, each with unit, min/avg/max, latest value and up to 30 points.
         alb: RequestCount, TargetResponseTime (Average, p95), HTTPCode_ELB_5XX/504 and HTTPCode_Target_5XX/4XX counts.
         ecs: CPUUtilization and MemoryUtilization (Average, Maximum) per service.
         sqs: messages visible, age of oldest message, messages sent and deleted, per queue.
         Use for trends in traffic, latency, error counts, CPU and memory, and queue activity.
         A series with no datapoints has status "no data", which is not the same as 0: CloudWatch publishes some of
         these metrics only when there is traffic or a non-zero count.
-        values: one per period from valuesFrom, oldest first; null means CloudWatch has no datapoint for that period.
+        points: one per period, oldest first; at is the period's start (UTC) and value null means CloudWatch has no
+        datapoint for that period.
         CloudWatch publishes datapoints a few minutes after the period ends, so the newest periods are often still
         null; latestAt is the newest datapoint it has published.
         """)]
@@ -176,7 +180,7 @@ public sealed class MetricsTools(
         if (all.Count == 0)
         {
             return new MetricSeries(resource, spec.Name, spec.Stat, spec.Unit, "no data",
-                null, null, null, null, null, null, []);
+                null, null, null, null, null, []);
         }
 
         // One slot per period in [from, to); the summary covers every datapoint, the values only the last MaxPoints.
@@ -197,6 +201,7 @@ public sealed class MetricsTools(
             resource, spec.Name, spec.Stat, spec.Unit, "ok",
             Math.Round(ordered.Min(p => p.Value), 4), Math.Round(ordered.Average(p => p.Value), 4),
             Math.Round(ordered.Max(p => p.Value), 4), Math.Round(last.Value, 4), last.At,
-            from.AddSeconds((double)skipped * period).UtcDateTime, slots.Skip(skipped).ToList());
+            slots.Select((value, i) => new MetricPoint(from.AddSeconds((double)i * period).UtcDateTime, value))
+                .Skip(skipped).ToList());
     }
 }

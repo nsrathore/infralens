@@ -99,11 +99,20 @@ data "aws_iam_policy_document" "reader" {
     sid = "Metrics"
     actions = [
       "cloudwatch:GetMetricData",
+      "cloudwatch:GetMetricStatistics", # the AWS MCP Server's investigator reaches for this one, not GetMetricData
       "cloudwatch:DescribeAlarms",
       "cloudwatch:DescribeAlarmHistory",
       "cloudwatch:ListMetrics",
     ]
     resources = ["*"]
+  }
+
+  # Image metadata only (tags, digests, push times): enough to confirm a missing tag. No layer or image downloads,
+  # which the NeverReadSecretsOrData deny below also blocks.
+  statement {
+    sid       = "ImageTags"
+    actions   = ["ecr:DescribeImages", "ecr:DescribeRepositories"]
+    resources = ["${local.arn_pfx}:ecr:${var.region}:${local.account}:repository/infralens-sandbox"]
   }
 
   statement {
@@ -151,6 +160,8 @@ data "aws_iam_policy_document" "reader" {
       "dynamodb:Query",
       "dynamodb:Scan",
       "sqs:ReceiveMessage",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
     ]
     resources = ["*"]
   }
