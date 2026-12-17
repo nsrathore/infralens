@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -167,3 +169,34 @@ def validate(catalog: Catalog) -> None:
 
     if problems:
         raise CatalogError("Invalid scenario catalog:\n  - " + "\n  - ".join(problems))
+
+
+def report_with_start(report: str, started_at: datetime) -> str:
+    """The report as either server's investigator sees it: plus the time recorded just before injection.
+
+    Both servers can read data from earlier incidents; they get the same sentence about it rather than a time
+    filter built into one of them.
+    """
+    return (
+        f"{report} The incident started at {started_at.strftime('%Y-%m-%dT%H:%M:%SZ')}; "
+        "earlier data belongs to past incidents."
+    )
+
+
+def order_runs(scenarios: list[Scenario], trials: int = 1) -> list[tuple[Scenario, int]]:
+    """Every (scenario, trial) once, ordered so neighbouring runs come from different categories where possible.
+
+    Greedy: each step takes a run from the category with the most runs left, other than the previous run's
+    category; ties go to the earlier run in catalog order. That avoids same-category neighbours whenever no
+    category holds more than half the runs (rounded up). Otherwise the leftovers end up next to each other.
+    """
+    pending = [(s, trial) for trial in range(1, trials + 1) for s in scenarios]
+    ordered: list[tuple[Scenario, int]] = []
+    while pending:
+        previous = ordered[-1][0].category if ordered else None
+        left = Counter(s.category for s, _ in pending)
+        candidates = [run for run in pending if run[0].category != previous] or pending
+        best = max(candidates, key=lambda run: (left[run[0].category], -pending.index(run)))
+        ordered.append(best)
+        pending.remove(best)
+    return ordered

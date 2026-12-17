@@ -38,7 +38,7 @@ scenarios:
     difficulty: easy
     inject:
       tfvars: { image_tag: "2026-10-12-hotfix" }
-    report: We deployed a hotfix this morning and the deployment never finished. New tasks keep failing to start. What's wrong?
+    report: We deployed a hotfix and the deployment never finished. New tasks keep failing to start. What's wrong?
     ready_when: { check: stopped_tasks, count: 2 }
     ground_truth:
       root_cause: >-
@@ -58,7 +58,7 @@ scenarios:
     inject:
       tfvars: { app_listen_port: 8081, circuit_breaker: true }
     report: >-
-      We shipped a config change about an hour ago, there was a short blip, and now the
+      We shipped a config change, there was a short blip, and now the
       service looks fine but our change is not live. What happened?
     ready_when: { check: rolled_back }
     ground_truth:
@@ -118,7 +118,7 @@ scenarios:
     inject:
       tfvars:
         api_key_secret_arn_override: "arn:aws:secretsmanager:{region}:{account_id}:secret:infralens/api-key-old"
-    report: Since a secrets cleanup last night, our latest deployment is stuck. New tasks never reach RUNNING.
+    report: After a secrets cleanup, our latest deployment is stuck. New tasks never reach RUNNING.
     ready_when: { check: stopped_tasks, count: 2 }
     ground_truth:
       root_cause: >-
@@ -232,7 +232,7 @@ scenarios:
     inject:
       tfvars: { task_role_sqs_send: false, app_profile: noisy_logs }
     report: >-
-      Order creation fails with 500s since this morning. The logs are full of warnings about
+      Order creation fails with 500s. The logs are full of warnings about
       LegacyPricing and the pricing-cache connection pool; we think it's the pricing cache.
     ready_when: { check: responses, status: 500, more_than: 10 }   # not in the 2.4 table
     ground_truth:
@@ -390,7 +390,7 @@ scenarios:
     difficulty: medium
     inject:
       actions: [scale_to_zero_out_of_band]
-    report: The orders API returns 503 since last night. Nobody deployed anything.
+    report: The orders API returns 503. Nobody deployed anything.
     ready_when: { check: responses, status: 503, more_than: 10 }   # not in the 2.4 table
     ground_truth:
       root_cause: >-
@@ -463,7 +463,7 @@ scenarios:
     difficulty: medium
     inject:
       load: bad_requests
-    report: The error rate on the orders API jumped in the last 30 minutes. Is something broken?
+    report: The error rate on the orders API jumped. Is something broken?
     ready_when: { check: stable_traffic, minutes: 5 }
     ground_truth:
       expected_verdict: no_fault

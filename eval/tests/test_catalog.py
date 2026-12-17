@@ -81,3 +81,50 @@ def test_unknown_app_profile_name_fails_validation(catalog):
     broken = replace(catalog.get("oom-kill"), tfvars={"app_profile": "leek"})
     with pytest.raises(CatalogError, match="Unknown app_profile names"):
         validate(replace(catalog, scenarios=[*catalog.scenarios, broken]))
+
+
+def test_report_gets_the_start_time_and_the_past_incidents_note(catalog):
+    from datetime import UTC, datetime
+
+    from infralens_eval.catalog import report_with_start
+
+    started = datetime(2026, 12, 17, 2, 22, 16, 512000, tzinfo=UTC)
+    assert report_with_start("Creating an order returns HTTP 500.", started) == (
+        "Creating an order returns HTTP 500. The incident started at 2026-12-17T02:22:16Z; "
+        "earlier data belongs to past incidents."
+    )
+
+
+def test_reports_make_no_time_claims_that_contradict_the_start_time(catalog):
+    # Each fault starts at injection and the investigation begins minutes later, so a report must not
+    # place it hours earlier ("about an hour ago", "since last night") or claim a longer window.
+    import re
+
+    stale = re.compile(r"\b(ago|last night|this morning|yesterday|last \d+ (minutes|hours)|since (this|last))\b", re.I)
+    offenders = {s.id: s.report for s in catalog.scenarios if stale.search(s.report)}
+    assert not offenders
+
+
+def test_neighbouring_runs_come_from_different_categories(catalog):
+    from infralens_eval.catalog import order_runs
+
+    for trials in (1, 3):
+        runs = order_runs(catalog.scenarios, trials)
+        assert sorted((s.id, t) for s, t in runs) == sorted(
+            (s.id, t) for s in catalog.scenarios for t in range(1, trials + 1)
+        )
+        same = [(a.id, b.id) for (a, _), (b, _) in zip(runs, runs[1:], strict=False) if a.category == b.category]
+        assert not same, same
+
+
+def test_ordering_spreads_trials_of_one_scenario_and_keeps_impossible_cases_complete(catalog):
+    from infralens_eval.catalog import order_runs
+
+    a, b = catalog.get("oom-kill"), catalog.get("missing-gsi")  # capacity, data
+    assert [(s.id, t) for s, t in order_runs([a, b], 2)] == [
+        ("oom-kill", 1),
+        ("missing-gsi", 1),
+        ("oom-kill", 2),
+        ("missing-gsi", 2),
+    ]
+    assert [t for _, t in order_runs([a], 3)] == [1, 2, 3]  # one scenario: neighbours can't differ, but none are lost

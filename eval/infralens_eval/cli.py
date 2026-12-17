@@ -9,7 +9,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .catalog import REPO_ROOT, load_catalog
+from .catalog import REPO_ROOT, load_catalog, order_runs, report_with_start
 
 RESULTS_DIR = REPO_ROOT / "eval" / "results"
 
@@ -72,12 +72,14 @@ def cmd_inject(args: argparse.Namespace) -> None:
     from .inject import inject
 
     scenario = load_catalog().get(args.id)
+    started_at = datetime.now(UTC)
     inject(scenario, args.region)
     ready = scenario.ready_when
     params = ", ".join(f"{k}={v}" for k, v in ready.params.items()) if ready else ""
     print(
         f"Injected '{scenario.id}'. Wait until {ready.check if ready else '?'}({params}) holds "
-        f"(up to {scenario.ready_timeout_seconds // 60} min), then ask Claude:\n  {scenario.report}"
+        f"(up to {scenario.ready_timeout_seconds // 60} min), then ask Claude:\n"
+        f"  {report_with_start(scenario.report, started_at)}"
     )
 
 
@@ -109,57 +111,58 @@ def cmd_run(args: argparse.Namespace) -> None:
     base_url = out["alb_url"]
     clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
     rows = []
-    for scenario in selected:
-        for trial in range(args.trials):
-            print(f"[{scenario.id} #{trial + 1}] injecting…", flush=True)
-            injected_at = datetime.now(UTC)
-            inject(scenario, args.region)
-            transcript = None
-            with LoadGenerator(base_url, scenario.load) as load:
-                ctx = ReadyContext(clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}))
-                ready = wait_until_ready(scenario.ready_when, ctx, scenario.ready_timeout_seconds)
-                print(
-                    f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}",
-                    flush=True,
-                )
-                if ready.ready:
-                    transcript = asyncio.run(investigate(scenario.report, context, model=args.model))
-            base_row = {
-                "scenario": scenario.id,
-                "trial": trial + 1,
-                "kind": scenario.kind,
-                "difficulty": scenario.difficulty,
-                "ready": asdict(ready),
-            }
-            if transcript is None:
-                row = {**base_row, "status": "injection_failed", "passed": None, "load": asdict(load.stats)}
-                rows.append(row)
-                _write(out_dir / f"{scenario.id}-{trial + 1}.json", row)
-                print("  INJECTION FAILED: left out of the score", flush=True)
-                apply_baseline(args.region)
-                continue
-            result = grade(scenario, transcript.diagnosis, transcript.tools_called)
-            row = {
-                **base_row,
-                "status": "graded",
-                "passed": result.passed,
-                **asdict(result),
-                "tokens_in": transcript.input_tokens,
-                "tokens_out": transcript.output_tokens,
-                "seconds": transcript.seconds,
-                "load": asdict(load.stats),
-            }
-            rows.append(row)
-            _write(
-                out_dir / f"{scenario.id}-{trial + 1}.json",
-                {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages},
-            )
+    for scenario, trial in order_runs(selected, args.trials):
+        print(f"[{scenario.id} #{trial}] injecting…", flush=True)
+        injected_at = datetime.now(UTC)
+        inject(scenario, args.region)
+        transcript = None
+        with LoadGenerator(base_url, scenario.load) as load:
+            ctx = ReadyContext(clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}))
+            ready = wait_until_ready(scenario.ready_when, ctx, scenario.ready_timeout_seconds)
             print(
-                f"  {'PASS' if result.passed else 'FAIL'}  calls={result.tool_calls} "
-                f"coverage={result.evidence_coverage}",
+                f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}",
                 flush=True,
             )
+            if ready.ready:
+                prompt = report_with_start(scenario.report, injected_at)
+                transcript = asyncio.run(investigate(prompt, context, model=args.model))
+        base_row = {
+            "scenario": scenario.id,
+            "trial": trial,
+            "kind": scenario.kind,
+            "difficulty": scenario.difficulty,
+            "category": scenario.category,
+            "injected_at": injected_at.isoformat(),
+            "ready": asdict(ready),
+        }
+        if transcript is None:
+            row = {**base_row, "status": "injection_failed", "passed": None, "load": asdict(load.stats)}
+            rows.append(row)
+            _write(out_dir / f"{scenario.id}-{trial}.json", row)
+            print("  INJECTION FAILED: left out of the score", flush=True)
             apply_baseline(args.region)
+            continue
+        result = grade(scenario, transcript.diagnosis, transcript.tools_called)
+        row = {
+            **base_row,
+            "status": "graded",
+            "passed": result.passed,
+            **asdict(result),
+            "tokens_in": transcript.input_tokens,
+            "tokens_out": transcript.output_tokens,
+            "seconds": transcript.seconds,
+            "load": asdict(load.stats),
+        }
+        rows.append(row)
+        _write(
+            out_dir / f"{scenario.id}-{trial}.json",
+            {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages},
+        )
+        print(
+            f"  {'PASS' if result.passed else 'FAIL'}  calls={result.tool_calls} coverage={result.evidence_coverage}",
+            flush=True,
+        )
+        apply_baseline(args.region)
 
     graded = [r for r in rows if r["status"] == "graded"]
     failed_injections = [r["scenario"] for r in rows if r["status"] == "injection_failed"]
