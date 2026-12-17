@@ -46,7 +46,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           INFRALENS_SERVER: dotnet ${{ github.workspace }}/out/server/infralens.dll
-        run: uv run infralens-eval run ${{ inputs.scenarios }}
+        run: uv run infralens-eval run --servers infralens ${{ inputs.scenarios }}
 
       - uses: actions/upload-artifact@v4
         if: always()

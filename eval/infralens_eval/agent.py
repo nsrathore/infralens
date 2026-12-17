@@ -186,40 +186,52 @@ async def _investigate(
     started: float,
 ) -> Transcript:
     client = anthropic.AsyncAnthropic()
-    async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as session:
-        await session.initialize()
-        tools = [_tool_schema(t) for t in (await session.list_tools()).tools]
-
-        transcript = Transcript(diagnosis="", price=price_for(model), budget_usd=budget_usd)
-        messages: list[dict[str, Any]] = [{"role": "user", "content": f"Incident report: {report}"}]
-
-        # Cache breakpoint at the end of the static prefix (tools render first, then system), so tools and
-        # system prompt are read from cache on every turn; _ask() adds automatic caching for the conversation.
-        system = [{"type": "text", "text": SYSTEM_PROMPT.format(**context), "cache_control": {"type": "ephemeral"}}]
-        for _ in range(MAX_TURNS):
-            response = await _ask(client, transcript, model=model, system=system, tools=tools, messages=messages)
-            tool_uses = [b for b in response.content if b.type == "tool_use"]
-            if response.stop_reason != "tool_use" or not tool_uses:
-                transcript.diagnosis = "\n".join(b.text for b in response.content if b.type == "text")
-                break
-
-            results = []
-            for use in tool_uses:
-                transcript.tools_called.append(use.name)
-                result = await session.call_tool(use.name, use.input)
-                text, is_error = _result_text(result)
-                results.append({"type": "tool_result", "tool_use_id": use.id, "content": text, "is_error": is_error})
-                call = len(transcript.tools_called)
-                transcript.access_denied += [
-                    {"call": call, "tool": use.name, "action": a} for a in denied_actions(text)
-                ]
-            messages.append({"role": "user", "content": results})
-        else:
-            await final_answer(client, transcript, model=model, system=system, tools=tools, messages=messages)
-
+    transcript = Transcript(diagnosis="", price=price_for(model), budget_usd=budget_usd)
+    messages: list[dict[str, Any]] = [{"role": "user", "content": f"Incident report: {report}"}]
+    transcript.messages = messages
+    try:
+        async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            tools = [_tool_schema(t) for t in (await session.list_tools()).tools]
+            await _loop(client, session, transcript, model, context, tools, messages)
+    except Exception as exc:
+        # Whatever was spent before the failure still counts toward --max-usd: the caller reads it from here.
         transcript.seconds = round(time.monotonic() - started, 1)
-        transcript.messages = messages
-        return transcript
+        exc.transcript = transcript  # type: ignore[attr-defined]
+        raise
+    transcript.seconds = round(time.monotonic() - started, 1)
+    return transcript
+
+
+async def _loop(
+    client: Any,
+    session: ClientSession,
+    transcript: Transcript,
+    model: str,
+    context: dict[str, str],
+    tools: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+) -> None:
+    # Cache breakpoint at the end of the static prefix (tools render first, then system), so tools and
+    # system prompt are read from cache on every turn; _ask() adds automatic caching for the conversation.
+    system = [{"type": "text", "text": SYSTEM_PROMPT.format(**context), "cache_control": {"type": "ephemeral"}}]
+    for _ in range(MAX_TURNS):
+        response = await _ask(client, transcript, model=model, system=system, tools=tools, messages=messages)
+        tool_uses = [b for b in response.content if b.type == "tool_use"]
+        if response.stop_reason != "tool_use" or not tool_uses:
+            transcript.diagnosis = "\n".join(b.text for b in response.content if b.type == "text")
+            return
+
+        results = []
+        for use in tool_uses:
+            transcript.tools_called.append(use.name)
+            result = await session.call_tool(use.name, use.input)
+            text, is_error = _result_text(result)
+            results.append({"type": "tool_result", "tool_use_id": use.id, "content": text, "is_error": is_error})
+            call = len(transcript.tools_called)
+            transcript.access_denied += [{"call": call, "tool": use.name, "action": a} for a in denied_actions(text)]
+        messages.append({"role": "user", "content": results})
+    await final_answer(client, transcript, model=model, system=system, tools=tools, messages=messages)
 
 
 async def _ask(client: Any, transcript: Transcript, **request: Any) -> Any:

@@ -1,0 +1,279 @@
+"""The run loop: one injection, every server, random order, transcripts saved before judging, regrade."""
+
+import json
+import random
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from infralens_eval.catalog import load_catalog
+from infralens_eval.judge import Judgement
+from infralens_eval.prices import BudgetExceeded
+from infralens_eval.ready import ReadyResult
+from infralens_eval.runner import needs_regrade, regrade, run_all, summarize
+
+T0 = datetime(2026, 12, 17, 5, 0, tzinfo=UTC)
+GOOD = {
+    "root_cause_correct": True,
+    "supported": True,
+    "supporting_call": 1,
+    "supporting_quote": "q",
+    "blamed_distractor": False,
+    "pre_incident_evidence": False,
+    "reasoning": "ok",
+}
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return load_catalog()
+
+
+@pytest.fixture
+def runs(catalog):
+    return [(catalog.get("oom-kill"), 1), (catalog.get("control-healthy"), 1)]
+
+
+class World:
+    """Fakes for the sandbox, the servers and the judge, with a log of what happened in which order."""
+
+    def __init__(self, ready=True, cost=0.10, fail=(), judge_fails=False, inject_fails=False):
+        self.events, self.ready, self.cost, self.fail = [], ready, cost, set(fail)
+        self.judge_fails, self.inject_fails = judge_fails, inject_fails
+
+    @contextmanager
+    def start_incident(self, scenario):
+        self.events.append(f"inject {scenario.id}")
+        if self.inject_fails:
+            raise RuntimeError("terraform apply failed")
+        yield SimpleNamespace(
+            injected_at=T0,
+            ready=ReadyResult(ready=self.ready, seconds=30.0, detail="d"),
+            load_stats=lambda: {"by_status": {"200": 10}},
+        )
+        self.events.append(f"load stopped {scenario.id}")
+
+    def investigate(self, server, scenario, trial, incident, left):
+        self.events.append(f"investigate {server} {scenario.id}")
+        if server in self.fail:
+            exc = RuntimeError("server crashed")
+            exc.transcript = SimpleNamespace(cost_usd=0.04)
+            raise exc
+        if left is not None and self.cost >= left:
+            raise BudgetExceeded(self.cost, left)
+        verdict = "no_fault" if scenario.kind == "control" else "fault"
+        return SimpleNamespace(
+            tools_called=["ecs_stopped_tasks"],
+            input_tokens=1,
+            cache_write_tokens=2,
+            cache_read_tokens=3,
+            output_tokens=4,
+            cost_usd=self.cost,
+            seconds=5.0,
+            hit_turn_limit=False,
+            access_denied=[],
+            diagnosis=f"VERDICT: {verdict}\nROOT CAUSE: tasks exit 137, OOM killed (memory)",
+            messages=[{"role": "user", "content": "x"}],
+        )
+
+    def judge(self, scenario, started_at, diagnosis, messages):
+        self.events.append(f"judge {scenario.id}")
+        if self.judge_fails:
+            raise RuntimeError("judge overloaded")
+        return Judgement(**GOOD, prompt_hash="h", cost_usd=0.05)
+
+    def restore(self):
+        self.events.append("restore")
+
+
+def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed=7):
+    rows = []
+    run_all(
+        runs,
+        list(servers),
+        tmp_path,
+        start_incident=world.start_incident,
+        investigate=world.investigate,
+        judge_fn=world.judge,
+        restore=world.restore,
+        rows=rows,
+        max_usd=max_usd,
+        rng=random.Random(seed),
+    )
+    return rows
+
+
+def test_one_injection_both_servers_random_order_graded_then_restored(runs, tmp_path):
+    world = World()
+    rows = _run(world, runs, tmp_path)
+    oom = [e for e in world.events if "oom-kill" in e or e == "restore"][
+        :7
+    ]  # inject, 2 investigations, load off, 2 judge calls, restore
+    assert oom[0] == "inject oom-kill" and oom.count("inject oom-kill") == 1
+    assert {e for e in oom if e.startswith("investigate")} == {
+        "investigate infralens oom-kill",
+        "investigate aws oom-kill",
+    }
+    assert oom.index("load stopped oom-kill") < oom.index("judge oom-kill") < oom.index("restore") == 6
+    assert world.events.count("restore") == 2  # once per injection, not per server
+    assert sorted((r["scenario"], r["server"], r["status"]) for r in rows) == [
+        ("control-healthy", "aws", "graded"),
+        ("control-healthy", "infralens", "graded"),
+        ("oom-kill", "aws", "graded"),
+        ("oom-kill", "infralens", "graded"),
+    ]
+    oom_rows = sorted((r for r in rows if r["scenario"] == "oom-kill"), key=lambda r: r["position"])
+    assert [r["position"] for r in oom_rows] == [1, 2] and all(r["injected_at"] == T0.isoformat() for r in oom_rows)
+    assert oom_rows[0]["cost_usd"] == pytest.approx(0.15)  # investigator 0.10 + judge 0.05
+    saved = json.loads((tmp_path / "oom-kill-1-aws.json").read_text())
+    assert (
+        saved["server"] == "aws" and saved["diagnosis"].startswith("VERDICT") and saved["judge"]["prompt_hash"] == "h"
+    )
+
+
+def test_the_order_is_random_but_repeatable_with_the_seed(catalog, tmp_path):
+    many = [(catalog.get("oom-kill"), t) for t in range(1, 21)]
+
+    def orders(seed, folder):
+        folder.mkdir()
+        world = World()
+        _run(world, many, folder, seed=seed)
+        return [e.split()[1] for e in world.events if e.startswith("investigate")][::2]  # who went first
+
+    first = orders(1, tmp_path / "a")
+    assert first == orders(1, tmp_path / "b")
+    assert set(first) == {"infralens", "aws"}  # both go first sometimes
+
+
+def test_a_judge_error_keeps_the_transcript_and_its_cost(runs, tmp_path):
+    rows = _run(World(judge_fails=True), runs[:1], tmp_path)
+    assert {r["status"] for r in rows} == {"judge_error"}
+    assert all(r["cost_usd"] == pytest.approx(0.10) for r in rows)  # the investigation still counts
+    saved = json.loads((tmp_path / "oom-kill-1-infralens.json").read_text())
+    assert saved["status"] == "judge_error" and saved["messages"] and "judge overloaded" in saved["judge_error"]
+
+
+def test_a_crashed_investigation_counts_its_cost_and_the_other_server_still_runs(runs, tmp_path):
+    rows = _run(World(fail={"aws"}), runs[:1], tmp_path)
+    by_server = {r["server"]: r for r in rows}
+    assert by_server["aws"]["status"] == "run_error" and by_server["aws"]["cost_usd"] == pytest.approx(0.04)
+    assert by_server["infralens"]["status"] == "graded"
+    assert (tmp_path / "oom-kill-1-aws.error.json").exists() and not (tmp_path / "oom-kill-1-aws.json").exists()
+
+
+def test_injection_failed_and_inject_errors_cover_every_server_and_still_restore(runs, tmp_path):
+    (tmp_path / "a").mkdir()
+    world = World(ready=False)
+    rows = _run(world, runs[:1], tmp_path / "a")
+    assert {(r["server"], r["status"]) for r in rows} == {
+        ("infralens", "injection_failed"),
+        ("aws", "injection_failed"),
+    }
+    assert not [e for e in world.events if e.startswith(("investigate", "judge"))] and "restore" in world.events
+
+    (tmp_path / "b").mkdir()
+    world = World(inject_fails=True)
+    rows = _run(world, runs[:1], tmp_path / "b")
+    assert {(r["server"], r["status"]) for r in rows} == {("infralens", "run_error"), ("aws", "run_error")}
+    assert world.events[-1] == "restore"
+
+
+def test_ctrl_c_still_restores_and_a_failed_restore_stops_the_run(runs, tmp_path):
+    world = World()
+    world.investigate = lambda *a: (_ for _ in ()).throw(KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        _run(world, runs, tmp_path)
+    assert world.events[-1] == "restore"
+
+    world = World()
+    world.restore = lambda: (_ for _ in ()).throw(RuntimeError("Sandbox not healthy after 15 minutes"))
+    with pytest.raises(RuntimeError, match="not healthy"):
+        _run(world, runs, tmp_path)
+    assert world.events.count("inject control-healthy") == 0
+
+
+def test_max_usd_stops_between_servers_and_mid_investigation(runs, tmp_path):
+    (tmp_path / "a").mkdir()
+    world = World(cost=0.30)
+    rows = _run(world, runs, tmp_path / "a", max_usd=0.40)
+    statuses = sorted(r["status"] for r in rows)
+    # first server: 0.30 + 0.05 judge... the second has 0.10 left and needs 0.30: stopped mid-way
+    assert statuses == ["budget_stopped", "graded"]
+    assert "inject control-healthy" not in world.events and world.events[-1] == "restore"
+
+
+def test_resume_reinjects_only_for_servers_without_a_result(runs, tmp_path):
+    _run(World(fail={"aws"}), runs[:1], tmp_path)
+    world = World()
+    rows = _run(world, runs[:1], tmp_path)
+    assert [e for e in world.events if e.startswith("investigate")] == ["investigate aws oom-kill"]
+    assert {(r["server"], r["status"]) for r in rows} == {("infralens", "graded"), ("aws", "graded")}
+
+    world = World()
+    _run(world, runs[:1], tmp_path)
+    assert world.events == []  # everything done: no injection at all
+
+
+# ---------------------------------------------------------------- regrade
+
+
+def test_regrade_grades_judge_errors_and_stale_prompts_and_keeps_every_cost(catalog, runs, tmp_path):
+    _run(World(judge_fails=True), runs[:1], tmp_path)
+    world = World()
+    rows = regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        world.judge,
+        everything=False,
+        prompt_version="judge-v1",
+        prompt_hash="h",
+    )
+    assert {r["status"] for r in rows} == {"graded"} and world.events.count("judge oom-kill") == 2
+    assert all(r["cost_usd"] == pytest.approx(0.15) for r in rows)
+
+    world = World()
+    regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        world.judge,
+        everything=False,
+        prompt_version="judge-v1",
+        prompt_hash="h",
+    )
+    assert world.events == []  # nothing stale
+
+    rows = regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        world.judge,
+        everything=False,
+        prompt_version="judge-v2",
+        prompt_hash="new",
+    )
+    assert world.events.count("judge oom-kill") == 2
+    assert all(r["cost_usd"] == pytest.approx(0.20) for r in rows)  # both judge calls are in the total
+    assert not needs_regrade({"status": "graded", "judge": None}, "judge-v2", "new")  # controls: no judge
+
+
+def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp_path):
+    rows = _run(World(), runs, tmp_path)
+    summary = summarize(
+        tmp_path,
+        rows,
+        {"servers": ["infralens", "aws"], "max_usd": None},
+        [
+            "oom-kill#1@infralens",
+            "oom-kill#1@aws",
+            "control-healthy#1@infralens",
+            "control-healthy#1@aws",
+            "missing-gsi#1@aws",
+        ],
+    )
+    for server in ("infralens", "aws"):
+        s = summary["per_server"][server]
+        assert (s["graded"], s["evidence_backed"], s["correct"]) == (2, 2, 2)
+        assert s["cost_per_investigation_usd"] == pytest.approx(0.125)  # (0.15 + 0.10) / 2: judge included
+    assert summary["not_run"] == ["missing-gsi#1@aws"]
+    assert json.loads((tmp_path / "summary.json").read_text())["per_server"]["aws"]["graded"] == 2
