@@ -1,0 +1,71 @@
+import pytest
+
+from infralens_eval import agent
+from infralens_eval.agent import ServerIdentityError, check_reader_identity, server_env
+
+ADMIN = {"AWS_PROFILE": "admin", "AWS_ACCESS_KEY_ID": "AKIA...", "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "t"}
+
+
+def test_server_gets_reader_profile_and_no_static_keys():
+    env = server_env({**ADMIN, "PATH": "/bin"})
+    assert env["AWS_PROFILE"] == "infralens-reader"
+    assert not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} & env.keys()
+    assert env["PATH"] == "/bin"
+
+
+def test_server_profile_can_be_overridden_or_disabled():
+    assert server_env({**ADMIN, "INFRALENS_SERVER_PROFILE": "other-reader"})["AWS_PROFILE"] == "other-reader"
+    kept = server_env({**ADMIN, "INFRALENS_SERVER_PROFILE": ""})
+    assert kept["AWS_PROFILE"] == "admin" and kept["AWS_ACCESS_KEY_ID"] == "AKIA..."
+
+
+class _FakeSession:
+    arn = ""
+    calls: list[dict] = []
+
+    def __init__(self, **kwargs):
+        _FakeSession.calls.append(kwargs)
+
+    def client(self, _name):
+        arn = self.arn
+
+        class _Sts:
+            def get_caller_identity(self):
+                if isinstance(arn, Exception):
+                    raise arn
+                return {"Arn": arn}
+
+        return _Sts()
+
+
+@pytest.fixture
+def sts(monkeypatch):
+    _FakeSession.calls = []
+    monkeypatch.setattr(agent.boto3, "Session", _FakeSession)
+    return _FakeSession
+
+
+def test_reader_role_passes(sts):
+    sts.arn = "arn:aws:sts::123456789012:assumed-role/infralens-reader/botocore-session-1"
+    assert check_reader_identity({"AWS_PROFILE": "infralens-reader"}) == sts.arn
+    assert sts.calls[0]["profile_name"] == "infralens-reader"
+
+
+@pytest.mark.parametrize(
+    "arn",
+    [
+        "arn:aws:iam::123456789012:user/infralens-cli",  # the admin user
+        "arn:aws:sts::123456789012:assumed-role/infralens-operator/s",  # another role
+        "arn:aws:sts::123456789012:assumed-role/infralens-reader-admin/s",  # prefix lookalike
+    ],
+)
+def test_anything_else_stops_the_run(sts, arn):
+    sts.arn = arn
+    with pytest.raises(ServerIdentityError, match="not the infralens-reader role"):
+        check_reader_identity({"AWS_PROFILE": "infralens-reader"})
+
+
+def test_unreachable_identity_stops_the_run(sts):
+    sts.arn = RuntimeError("The config profile (infralens-reader) could not be found")
+    with pytest.raises(ServerIdentityError, match="Could not check"):
+        check_reader_identity({"AWS_PROFILE": "infralens-reader"})

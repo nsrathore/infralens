@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anthropic
+import boto3
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -20,6 +21,8 @@ DEFAULT_SERVER = os.environ.get(
     f"dotnet {REPO_ROOT}/src/InfraLens.Server/bin/Release/net10.0/infralens.dll",
 )
 MAX_TURNS = 25
+READER_ROLE = "infralens-reader"
+_STATIC_CREDENTIALS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 
 SYSTEM_PROMPT = """You are the on-call engineer for a small AWS service: an orders API and a queue worker
 on ECS Fargate (cluster {cluster}, service {service}, logs in {log_group}), with an ALB, SQS and DynamoDB.
@@ -37,6 +40,49 @@ CONFIDENCE: <high | medium | low>
 SUGGESTED FIX: <what a human should change>
 
 If you find no fault, say so in ROOT CAUSE and explain what you checked."""
+
+
+class ServerIdentityError(RuntimeError):
+    """The MCP server would run with credentials other than the read-only role."""
+
+
+def server_env(environ: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for the MCP server: the read-only profile, never the operator's admin credentials.
+
+    Terraform (inject/restore) runs with the operator's profile; the server must not inherit it. Set
+    INFRALENS_SERVER_PROFILE="" to keep the caller's credentials instead (CI, which has no profiles and
+    assumes the reader role itself); check_reader_identity still refuses anything but the reader role.
+    """
+    environ = dict(os.environ if environ is None else environ)
+    env = {**environ}
+    if profile := environ.get("INFRALENS_SERVER_PROFILE", READER_ROLE):
+        env["AWS_PROFILE"] = profile
+        for key in _STATIC_CREDENTIALS:
+            env.pop(key, None)
+    return env
+
+
+def check_reader_identity(env: dict[str, str]) -> str:
+    """Checks the server's credentials with sts:GetCallerIdentity; raises unless they are the reader role."""
+    session = boto3.Session(
+        profile_name=env.get("AWS_PROFILE"),
+        aws_access_key_id=env.get("AWS_ACCESS_KEY_ID"),
+        aws_secret_access_key=env.get("AWS_SECRET_ACCESS_KEY"),
+        aws_session_token=env.get("AWS_SESSION_TOKEN"),
+        region_name=env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or "us-east-2",
+    )
+    try:
+        arn = session.client("sts").get_caller_identity()["Arn"]
+    except Exception as exc:  # no profile, expired session, no network
+        raise ServerIdentityError(f"Could not check the MCP server's AWS identity: {exc}") from exc
+    # Assumed roles look like arn:aws:sts::<account>:assumed-role/<role>/<session>.
+    resource = arn.split(":", 5)[-1].split("/")
+    if resource[:1] != ["assumed-role"] or resource[1:2] != [READER_ROLE]:
+        raise ServerIdentityError(
+            f"The MCP server would run as {arn}, not the {READER_ROLE} role. "
+            "Set INFRALENS_SERVER_PROFILE to a profile that assumes it."
+        )
+    return arn
 
 
 @dataclass
@@ -70,7 +116,9 @@ async def investigate(
     server_command: str = DEFAULT_SERVER,
 ) -> Transcript:
     command, *args = shlex.split(server_command)
-    params = StdioServerParameters(command=command, args=args, env={**os.environ})
+    env = server_env()
+    check_reader_identity(env)
+    params = StdioServerParameters(command=command, args=args, env=env)
     client = anthropic.AsyncAnthropic()
     started = time.monotonic()
 
