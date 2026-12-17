@@ -3,7 +3,7 @@
 Files in a results folder, per scenario, trial and server (<stem> = <id>-<trial>-<server>):
   <stem>.json        the row, the diagnosis and the full message history. Written right after the
                      investigation (status "investigated", with its cost), then rewritten once graded.
-  <stem>.error.json  a run that failed (run_error, budget_stopped); --resume retries it
+  <stem>.error.json  a run that failed (run_error, budget_stopped, injection_failed); --resume retries it
   <stem>.server.log  the MCP server's stderr
   summary.json       the scores per server, the run's settings (meta) and every row
 """
@@ -143,6 +143,9 @@ def run_all(
         pending = []
         for server in servers:
             saved = out_dir / f"{stem(scenario.id, trial, server)}.json"
+            if saved.exists() and json.loads(saved.read_text(encoding="utf-8")).get("status") == "injection_failed":
+                # Folders from before injection_failed moved to .error.json: retry it like any other failure.
+                saved.replace(saved.with_suffix(".error.json"))
             if saved.exists():
                 rows.append(_row_only(json.loads(saved.read_text(encoding="utf-8"))))
                 print(f"[{scenario.id} #{trial}] {server} already done ({rows[-1]['status']}), skipped", flush=True)
@@ -171,7 +174,8 @@ def run_all(
                         row = {**base, "server": server, "position": position}
                         if not incident.ready.ready:
                             row |= {"status": "injection_failed", "passed": None, "load": incident.load_stats()}
-                            _write(out_dir / f"{stem(scenario.id, trial, server)}.json", row)
+                            # Not a result: the fault never showed, so --resume injects again for this server.
+                            _write(out_dir / f"{stem(scenario.id, trial, server)}.error.json", row)
                             rows.append(row)
                             continue
                         if _out_of_budget(rows, max_usd, f"{server} on {scenario.id} #{trial}"):

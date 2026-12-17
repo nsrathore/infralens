@@ -277,3 +277,31 @@ def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp
         assert s["cost_per_investigation_usd"] == pytest.approx(0.125)  # (0.15 + 0.10) / 2: judge included
     assert summary["not_run"] == ["missing-gsi#1@aws"]
     assert json.loads((tmp_path / "summary.json").read_text())["per_server"]["aws"]["graded"] == 2
+
+
+def test_resume_injects_again_after_injection_failed_and_counts_each_server_once(runs, tmp_path):
+    _run(World(ready=False), runs[:1], tmp_path)
+    for server in ("infralens", "aws"):  # a failure, not a result
+        assert (tmp_path / f"oom-kill-1-{server}.error.json").exists()
+        assert not (tmp_path / f"oom-kill-1-{server}.json").exists()
+    world = World()
+    rows = _run(world, runs[:1], tmp_path)
+    assert world.events.count("inject oom-kill") == 1
+    assert sorted(e for e in world.events if e.startswith("investigate")) == [
+        "investigate aws oom-kill",
+        "investigate infralens oom-kill",
+    ]
+    assert sorted((r["server"], r["status"]) for r in rows) == [("aws", "graded"), ("infralens", "graded")]
+    assert not list(tmp_path.glob("*.error.json"))  # the old failures are cleared once a result exists
+    summary = summarize(tmp_path, rows, {"servers": ["infralens", "aws"]})
+    assert all(s["graded"] == 1 and not s["unscored"]["injection_failed"] for s in summary["per_server"].values())
+
+
+def test_resume_retries_injection_failed_left_in_a_result_file_by_older_runs(runs, tmp_path):
+    old = {"scenario": "oom-kill", "trial": 1, "server": "aws", "status": "injection_failed", "passed": None}
+    (tmp_path / "oom-kill-1-aws.json").write_text(json.dumps(old))
+    world = World()
+    rows = _run(world, runs[:1], tmp_path)
+    assert world.events.count("inject oom-kill") == 1
+    assert [r["status"] for r in rows if r["server"] == "aws"] == ["graded"]
+    assert json.loads((tmp_path / "oom-kill-1-aws.json").read_text())["status"] == "graded"

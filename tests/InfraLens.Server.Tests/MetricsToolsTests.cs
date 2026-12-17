@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
 using Amazon.ElasticLoadBalancingV2;
@@ -126,15 +127,49 @@ public class MetricsToolsTests
 
         var cpu = result.Series.Single(s => s.Metric == "CPUUtilization" && s.Stat == "Average");
         Assert.Equal(MetricsTools.MaxPoints, cpu.Points.Count);
-        Assert.Equal(2, cpu.Points[0].Value);           // the 30 most recent: 2..31
-        Assert.Equal(new DateTime(2026, 12, 15, 11, 31, 0, DateTimeKind.Utc), cpu.Points[0].At);
-        Assert.Equal(new DateTime(2026, 12, 15, 11, 32, 0, DateTimeKind.Utc), cpu.Points[1].At);
+        Assert.Equal(("11:31", 2.0), (cpu.Points.Keys.First(), cpu.Points.Values.First()));   // the 30 most recent: 2..31
+        Assert.Equal("11:32", cpu.Points.Keys.ElementAt(1));
         Assert.Equal(31, cpu.Latest);
         Assert.Equal(1, cpu.Minimum);             // summary still sees the whole window
         await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.MetricDataQueries.All(q =>
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ClusterName" && d.Value == "infralens-sandbox") &&
             q.MetricStat.Metric.Dimensions.Any(d => d.Name == "ServiceName" && d.Value == "infralens-api"))),
             Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("alb", 12, 0)]
+    [InlineData("ecs", 12, 0)]
+    [InlineData("sqs", 12, 0)]
+    [InlineData("alb", 0, 15)]   // the window crosses midnight, so some keys carry the date
+    [InlineData("ecs", 0, 15)]
+    [InlineData("sqs", 0, 15)]
+    public async Task Every_preset_with_all_resources_and_30_points_fits_the_output_cap_with_room_to_spare(
+        string preset, int hour, int minute)
+    {
+        _time.Now = new DateTimeOffset(2026, 12, 16, hour, minute, 0, TimeSpan.Zero);
+        MetricsReturn(_ => Enumerable.Repeat(1234.5678, MetricsTools.MaxPoints).ToArray());   // 9 chars a value
+
+        var result = await _tools.Query(preset, 30, cancellationToken: Ct);
+
+        var options = new InfraLensOptions();
+        var expected = preset switch
+        {
+            "alb" => 7 * options.AllowedLoadBalancers.Length,
+            "ecs" => 4 * options.AllowedServices.Length,
+            _ => 4 * options.AllowedQueues.Length,
+        };
+        Assert.Equal(expected, result.Series.Count);
+        Assert.All(result.Series, s => Assert.Equal(MetricsTools.MaxPoints, s.Points.Count(p => p.Value is not null)));
+        var keys = result.Series[0].Points.Keys.ToList();
+        Assert.Equal(hour == 0 ? ["12-15 23:45", "12-16 00:00"] : [], keys.Where(k => k.Contains('-')));
+        Assert.Equal(keys.Count, keys.Distinct().Count());
+        var json = JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions);
+        Assert.True(json.Length <= options.MaxOutputChars - 1000, $"{preset}: {json.Length} chars");
+        if (preset == "sqs")
+        {
+            Assert.Contains(options.AllowedQueues[^1], json);   // the last queue is no longer cut off
+        }
     }
 
     [Fact]
@@ -162,9 +197,9 @@ public class MetricsToolsTests
         Assert.True(result.PeriodSeconds > 60);
         var memory = result.Series.Single(s => s.Metric == "MemoryUtilization" && s.Stat == "Maximum");
         var peak = memory.Points.Single(p => p.Value == 91.9);
-        Assert.Equal(memory.LatestAt, peak.At);
-        Assert.All(memory.Points.Zip(memory.Points.Skip(1)),
-            pair => Assert.Equal(result.PeriodSeconds, (pair.Second.At - pair.First.At).TotalSeconds));
+        Assert.Equal(memory.LatestAt!.Value.ToString("HH:mm"), peak.Key);
+        var times = memory.Points.Keys.Select(k => TimeSpan.Parse(k)).ToList();
+        Assert.All(times.Zip(times.Skip(1)), pair => Assert.Equal(result.PeriodSeconds, (pair.Second - pair.First).TotalSeconds));
     }
 
     [Fact]
@@ -186,9 +221,8 @@ public class MetricsToolsTests
         var result = await _tools.Query("ecs", 5, cancellationToken: Ct);
 
         var memory = result.Series.Single(s => s.Metric == "MemoryUtilization" && s.Stat == "Maximum");
-        Assert.Equal([5, null, 7, null, null], memory.Points.Select(p => p.Value));
-        Assert.Equal(start, memory.Points[0].At);
-        Assert.Equal(start.AddSeconds(4 * result.PeriodSeconds), memory.Points[4].At);
+        Assert.Equal(["11:55", "11:56", "11:57", "11:58", "11:59"], memory.Points.Keys);
+        Assert.Equal([5, null, 7, null, null], memory.Points.Values);
         Assert.Equal(start.AddMinutes(2), memory.LatestAt);
         await _cloudWatch.Received(1).GetMetricDataAsync(Arg.Is<GetMetricDataRequest>(r => r.StartTime == start),
             Arg.Any<CancellationToken>());

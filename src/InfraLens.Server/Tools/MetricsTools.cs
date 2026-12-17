@@ -10,17 +10,16 @@ namespace InfraLens.Server.Tools;
 /// <summary>
 /// One statistic of one metric for one resource. Status "no data" means CloudWatch returned no datapoints at all,
 /// which is different from datapoints that are 0; the summary fields are then null.
-/// <see cref="Points"/> holds one entry per period, oldest first, each stamped with the start of its period and a
-/// null value where CloudWatch has no datapoint: gaps (including not-yet-published recent periods) stay visible, and
-/// no reader has to work out a point's time from its position and the period.
+/// <see cref="Points"/> maps the start of each period (UTC "HH:mm"; when the points cross midnight, the first point
+/// and the first one of the new day are "MM-dd HH:mm") to its value, oldest first, null where CloudWatch has no
+/// datapoint: gaps (including not-yet-published recent periods) stay visible, and no reader has to work out a
+/// point's time from its position and the period.
+/// Compact on purpose: the sqs preset carries 12 series of 30 points within the output cap.
 /// </summary>
 public sealed record MetricSeries(
     string Resource, string Metric, string Stat, string Unit, string Status,
     double? Minimum, double? Average, double? Maximum, double? Latest, DateTime? LatestAt,
-    IReadOnlyList<MetricPoint> Points);
-
-/// <summary>One period of a series: its start time (UTC) and value, null when CloudWatch has no datapoint.</summary>
-public sealed record MetricPoint(DateTime At, double? Value);
+    IReadOnlyDictionary<string, double?> Points);
 
 public sealed record MetricsResult(
     string Preset, DateTimeOffset From, DateTimeOffset To, int PeriodSeconds, IReadOnlyList<MetricSeries> Series);
@@ -73,8 +72,9 @@ public sealed class MetricsTools(
         Use for trends in traffic, latency, error counts, CPU and memory, and queue activity.
         A series with no datapoints has status "no data", which is not the same as 0: CloudWatch publishes some of
         these metrics only when there is traffic or a non-zero count.
-        points: one per period, oldest first; at is the period's start (UTC) and value null means CloudWatch has no
-        datapoint for that period.
+        points: one per period, oldest first, keyed by the period's start in UTC as "HH:mm". When the points cross
+        midnight, the first point and the first point of each new day are "MM-dd HH:mm" (the year is in from/to).
+        A null value means CloudWatch has no datapoint for that period.
         CloudWatch publishes datapoints a few minutes after the period ends, so the newest periods are often still
         null; latestAt is the newest datapoint it has published.
         """)]
@@ -180,7 +180,7 @@ public sealed class MetricsTools(
         if (all.Count == 0)
         {
             return new MetricSeries(resource, spec.Name, spec.Stat, spec.Unit, "no data",
-                null, null, null, null, null, []);
+                null, null, null, null, null, new OrderedDictionary<string, double?>());
         }
 
         // One slot per period in [from, to); the summary covers every datapoint, the values only the last MaxPoints.
@@ -201,7 +201,24 @@ public sealed class MetricsTools(
             resource, spec.Name, spec.Stat, spec.Unit, "ok",
             Math.Round(ordered.Min(p => p.Value), 4), Math.Round(ordered.Average(p => p.Value), 4),
             Math.Round(ordered.Max(p => p.Value), 4), Math.Round(last.Value, 4), last.At,
-            slots.Select((value, i) => new MetricPoint(from.AddSeconds((double)i * period).UtcDateTime, value))
-                .Skip(skipped).ToList());
+            PointsByTime(slots, skipped, from, period));
+    }
+
+    /// <summary>
+    /// The shown slots keyed by their period start, "HH:mm". If they span midnight, the first key and the first key
+    /// of each new day carry "MM-dd " too: every time stays unambiguous at a fraction of the size of dating them all.
+    /// </summary>
+    internal static OrderedDictionary<string, double?> PointsByTime(double?[] slots, int skip, DateTimeOffset from, int period)
+    {
+        var starts = Enumerable.Range(skip, slots.Length - skip).Select(i => from.AddSeconds((double)i * period).UtcDateTime).ToList();
+        var crossesMidnight = starts.Count > 0 && starts[0].Date != starts[^1].Date;
+        var points = new OrderedDictionary<string, double?>();
+        for (var n = 0; n < starts.Count; n++)
+        {
+            var dated = crossesMidnight && (n == 0 || starts[n].Date != starts[n - 1].Date);
+            points.Add(starts[n].ToString(dated ? "MM-dd HH:mm" : "HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+                slots[skip + n]);
+        }
+        return points;
     }
 }
