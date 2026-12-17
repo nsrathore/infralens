@@ -9,23 +9,28 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 from .catalog import REPO_ROOT, Scenario, app_profile_codes
 
 SANDBOX_DIR = REPO_ROOT / "infra" / "sandbox"
 
 
+class TerraformError(RuntimeError):
+    """terraform exited non-zero; the message carries the end of its error output."""
+
+
 def _terraform(*args: str) -> str:
-    result = subprocess.run(
-        ["terraform", f"-chdir={SANDBOX_DIR}", *args],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    result = subprocess.run(["terraform", f"-chdir={SANDBOX_DIR}", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        tail = "\n".join((result.stderr or result.stdout).strip().splitlines()[-15:])
+        raise TerraformError(f"terraform {' '.join(args)} failed (exit {result.returncode}):\n{tail}")
     return result.stdout
 
 
@@ -50,9 +55,132 @@ def render_tfvars(tfvars: dict[str, Any], account_id: str, region: str) -> dict[
     return rendered
 
 
-def apply_baseline() -> None:
-    """Healthy state = variable defaults. Also reverts out-of-band drift."""
+RESTORE_TIMEOUT_SECONDS = 600
+POLL_SECONDS = 10
+PURGE_IN_PROGRESS = {"AWS.SimpleQueueService.PurgeQueueInProgress", "PurgeQueueInProgress"}
+
+Check = tuple[bool, str]  # (passed, what was seen)
+
+
+class RestoreError(RuntimeError):
+    """The sandbox did not reach a healthy state in time; the message names the check that failed."""
+
+
+def apply_baseline(
+    region: str,
+    timeout: float = RESTORE_TIMEOUT_SECONDS,
+    *,
+    clients: dict[str, Any] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    report: Callable[[str], None] = lambda line: print(line, flush=True),
+) -> None:
+    """Healthy state = variable defaults, proven rather than assumed.
+
+    After `terraform apply` (which also reverts out-of-band drift), in order:
+      1. the service is stable with one running task on the newest task definition revision;
+      2. the orders, dead-letter and legacy queues are purged and read empty;
+      3. every target is healthy and every alarm reads OK.
+    All three share one deadline, `timeout` seconds after the apply; RestoreError names the check that failed.
+    """
     _terraform("apply", "-auto-approve", "-input=false")
+    out = outputs()
+    c = clients or {name: boto3.client(name, region_name=region) for name in ("ecs", "sqs", "elbv2", "cloudwatch")}
+    deadline = clock() + timeout
+    started = clock()
+
+    def wait(name: str, check: Callable[[], Check]) -> None:
+        while True:
+            ok, detail = check()
+            if ok:
+                report(f"  restore: {name} ({clock() - started:.0f}s)")
+                return
+            if clock() >= deadline:
+                raise RestoreError(f"Sandbox not healthy after {timeout / 60:.0f} minutes: {name} failed. {detail}")
+            sleep(POLL_SECONDS)
+
+    queues = [out["orders_queue_url"], out["orders_dlq_url"], out["legacy_queue_url"]]
+    wait("service stable on the newest revision", lambda: service_stable(c["ecs"], out["cluster"], out["service"]))
+    purge_queues(c["sqs"], queues, wait)
+    wait("queues empty", lambda: queues_empty(c["sqs"], queues))
+    wait(
+        "targets healthy and alarms OK",
+        lambda: _both(
+            targets_healthy(c["elbv2"], out["target_group_arn"]),
+            alarms_ok(c["cloudwatch"], out["alarm_names"]),
+        ),
+    )
+
+
+def service_stable(ecs: Any, cluster: str, service: str) -> Check:
+    svc = ecs.describe_services(cluster=cluster, services=[service])["services"][0]
+    deployments = svc.get("deployments", [])
+    rollouts = [(d.get("status"), d.get("rolloutState"), _revision(d.get("taskDefinition", ""))) for d in deployments]
+    seen = f"deployments={rollouts}, running={svc.get('runningCount')}, pending={svc.get('pendingCount')}"
+    if len(deployments) != 1 or deployments[0].get("rolloutState") != "COMPLETED":
+        return False, f"Expected one COMPLETED deployment; saw {seen}."
+    if svc.get("runningCount") != 1 or svc.get("pendingCount"):
+        return False, f"Expected exactly one running task; saw {seen}."
+    current = deployments[0]["taskDefinition"]
+    family = _revision(current).rsplit(":", 1)[0]
+    newest = ecs.describe_task_definition(taskDefinition=family)["taskDefinition"]["taskDefinitionArn"]
+    if current != newest:
+        return False, f"Service runs {_revision(current)}, but the newest revision is {_revision(newest)}."
+    return True, seen
+
+
+def _revision(task_definition_arn: str) -> str:
+    """arn:...:task-definition/infralens-api:9 -> infralens-api:9"""
+    return task_definition_arn.rsplit("/", 1)[-1]
+
+
+def purge_queues(sqs: Any, urls: list[str], wait: Callable[[str, Callable[[], Check]], None]) -> None:
+    """Purges each queue once. SQS allows one purge per queue every 60 s; a queue still in its cooldown is retried."""
+    pending = list(urls)
+
+    def attempt() -> Check:
+        for url in list(pending):
+            try:
+                sqs.purge_queue(QueueUrl=url)
+                pending.remove(url)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") not in PURGE_IN_PROGRESS:
+                    raise
+        names = [u.rsplit("/", 1)[-1] for u in pending]
+        return not pending, f"Still waiting for the 60-second purge cooldown on {names}."
+
+    wait("queues purged", attempt)
+
+
+def queues_empty(sqs: Any, urls: list[str]) -> Check:
+    counts = {}
+    for url in urls:
+        attrs = sqs.get_queue_attributes(
+            QueueUrl=url,
+            AttributeNames=["ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible"],
+        )["Attributes"]
+        counts[url.rsplit("/", 1)[-1]] = int(attrs["ApproximateNumberOfMessages"]) + int(
+            attrs["ApproximateNumberOfMessagesNotVisible"]
+        )
+    return not any(counts.values()), f"Messages waiting or in flight: {counts}."
+
+
+def targets_healthy(elbv2: Any, target_group_arn: str) -> Check:
+    targets = elbv2.describe_target_health(TargetGroupArn=target_group_arn)["TargetHealthDescriptions"]
+    states = {t["Target"]["Id"]: t["TargetHealth"]["State"] for t in targets}
+    if not states:
+        return False, "Targets: none registered."
+    return all(s == "healthy" for s in states.values()), f"Targets: {states}."
+
+
+def alarms_ok(cloudwatch: Any, names: list[str]) -> Check:
+    found = {a["AlarmName"]: a["StateValue"] for a in cloudwatch.describe_alarms(AlarmNames=names)["MetricAlarms"]}
+    states = {name: found.get(name, "MISSING") for name in names}
+    return all(s == "OK" for s in states.values()), f"Alarms: {states}."
+
+
+def _both(first: Check, second: Check) -> Check:
+    return first[0] and second[0], f"{first[1]} {second[1]}"
 
 
 def inject(scenario: Scenario, region: str) -> None:

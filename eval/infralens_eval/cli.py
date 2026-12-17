@@ -77,11 +77,11 @@ def cmd_inject(args: argparse.Namespace) -> None:
     print(f"Injected '{scenario.id}'. Give it ~{scenario.settle_seconds}s, then ask Claude:\n  {scenario.report}")
 
 
-def cmd_restore(_: argparse.Namespace) -> None:
+def cmd_restore(args: argparse.Namespace) -> None:
     from .inject import apply_baseline
 
-    apply_baseline()
-    print("Baseline restored.")
+    apply_baseline(args.region)
+    print("Baseline restored and healthy.")
 
 
 def cmd_run(args: argparse.Namespace) -> None:
@@ -97,7 +97,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     out_dir = RESULTS_DIR / stamp
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    apply_baseline()
+    apply_baseline(args.region)
     base_url = outputs()["alb_url"]
     rows = []
     for scenario in selected:
@@ -130,7 +130,7 @@ def cmd_run(args: argparse.Namespace) -> None:
                 f"coverage={result.evidence_coverage}",
                 flush=True,
             )
-            apply_baseline()
+            apply_baseline(args.region)
 
     _write(out_dir / "summary.json", {"model": args.model, "rows": rows})
     passed = sum(r["passed"] for r in rows)

@@ -35,3 +35,14 @@ output "legacy_queue_url" {
 output "log_group" {
   value = aws_cloudwatch_log_group.api.name
 }
+
+output "alarm_names" {
+  description = "Every alarm restore waits on; it checks that all of them read OK."
+  value = [
+    aws_cloudwatch_metric_alarm.alb_5xx.alarm_name,
+    aws_cloudwatch_metric_alarm.target_5xx.alarm_name,
+    aws_cloudwatch_metric_alarm.unhealthy_targets.alarm_name,
+    aws_cloudwatch_metric_alarm.dlq_depth.alarm_name,
+    aws_cloudwatch_metric_alarm.queue_age.alarm_name,
+  ]
+}
