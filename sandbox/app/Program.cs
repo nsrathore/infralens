@@ -6,27 +6,27 @@ using Amazon.SQS.Model;
 using Sandbox.Api;
 
 // The system under test: an orders API that writes to DynamoDB and enqueues work on SQS,
-// plus a worker that drains the queue. Faults are switched on with FAULT_MODE (comma-separated).
+// plus a worker that drains the queue. Behaviour switches come from APP_PROFILE (comma-separated codes; see AppProfile).
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.Logging.AddJsonConsole(o => o.IncludeScopes = false);
 
 var settings = SandboxSettings.FromEnvironment(); // throws with a clear message if required config is missing
-var faults = new Faults(settings.FaultMode);
+var profile = new AppProfile(settings.AppProfile);
 
-if (faults.SlowStart)
+if (profile.Has("p4"))
 {
-    // Simulates a heavy cold start (cache warm-up, migrations). Paired with a short health-check grace period in incident 'health-grace-too-short'.
+    // p4: a heavy cold start (cache warm-up, migrations) before the app listens.
     Console.WriteLine(JsonSerializer.Serialize(new { level = "Information", message = "Warming caches before accepting traffic", seconds = 75 }));
     await Task.Delay(TimeSpan.FromSeconds(75));
 }
 
 builder.Services.AddSingleton(settings);
-builder.Services.AddSingleton(faults);
+builder.Services.AddSingleton(profile);
 builder.Services.AddAWSService<IAmazonDynamoDB>();
 builder.Services.AddAWSService<IAmazonSQS>();
 builder.Services.AddHostedService<OrderWorker>();
-builder.Services.AddHostedService<FaultNoise>();
+builder.Services.AddHostedService<RuntimeDiagnostics>();
 
 var app = builder.Build();
 var log = app.Logger;
@@ -42,9 +42,8 @@ app.MapPost("/orders", async (OrderRequest request, IAmazonDynamoDB dynamo, IAma
     }
 
     var orderId = Guid.NewGuid().ToString("n");
-    faults.LeakOnRequest();
-    faults.MaybeBurnCpu();
-    await faults.MaybeSlowDependencyAsync(ct);
+    profile.OnOrderAccepted();
+    await profile.BeforeDependencyAsync(ct);
 
     await dynamo.PutItemAsync(new PutItemRequest
     {
@@ -71,7 +70,7 @@ app.MapPost("/orders", async (OrderRequest request, IAmazonDynamoDB dynamo, IAma
 
 app.MapGet("/orders/{orderId}", async (string orderId, IAmazonDynamoDB dynamo, CancellationToken ct) =>
 {
-    await faults.MaybeSlowDependencyAsync(ct);
+    await profile.BeforeDependencyAsync(ct);
     var response = await dynamo.GetItemAsync(new GetItemRequest
     {
         TableName = settings.OrdersTable,
@@ -99,7 +98,7 @@ app.MapGet("/customers/{customerId}/orders", async (string customerId, IAmazonDy
 
 app.MapGet("/admin/stats", (HttpRequest http) =>
     http.Headers["X-Api-Key"] == settings.ApiKey
-        ? Results.Ok(new { faultMode = settings.FaultMode, workSeconds = settings.WorkSeconds })
+        ? Results.Ok(new { appProfile = settings.AppProfile, workSeconds = settings.WorkSeconds })
         : Results.Unauthorized());
 
 // Unhandled exceptions (AccessDenied, throttling, missing index) surface as 500s with a logged stack trace — that's the evidence.

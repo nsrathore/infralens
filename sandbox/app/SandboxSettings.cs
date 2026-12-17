@@ -7,7 +7,7 @@ public sealed record SandboxSettings(
     string ApiKey,
     int Port,
     int WorkSeconds,
-    string FaultMode)
+    string AppProfile)
 {
     public static SandboxSettings FromEnvironment()
     {
@@ -24,7 +24,7 @@ public sealed record SandboxSettings(
             WorkerQueueUrl: Environment.GetEnvironmentVariable("WORKER_QUEUE_URL") is { Length: > 0 } w ? w : queueUrl, // where the worker polls
             ApiKey: Required("API_KEY"), // injected from Secrets Manager by ECS
             Port: int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var port) ? port : 8080,
-            WorkSeconds: int.TryParse(Environment.GetEnvironmentVariable("WORK_SECONDS"), out var work) ? work : 2,
-            FaultMode: Environment.GetEnvironmentVariable("FAULT_MODE") ?? "none");
+            WorkSeconds: int.TryParse(Environment.GetEnvironmentVariable("WORK_SECONDS"), out var work) ? work : 0,
+            AppProfile: Environment.GetEnvironmentVariable("APP_PROFILE") ?? "p0");
     }
 }

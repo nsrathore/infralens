@@ -26,7 +26,7 @@ locals {
     WORKER_QUEUE_URL = aws_sqs_queue.orders.url # where the in-process worker polls
     PORT             = tostring(var.app_listen_port)
     WORK_SECONDS     = tostring(var.work_seconds)
-    FAULT_MODE       = var.fault_mode
+    APP_PROFILE      = var.app_profile
   }
 
   env = [for k in sort(keys(local.all_env)) : { name = k, value = local.all_env[k] } if !contains(var.omit_env, k)]

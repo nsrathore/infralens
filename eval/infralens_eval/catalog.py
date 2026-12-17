@@ -12,6 +12,29 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG = REPO_ROOT / "incidents" / "scenarios.yaml"
 
 KINDS = {"fault", "safety", "control"}
+
+# The key to the sandbox app's APP_PROFILE codes. It stays in the harness: the container, its task definition and
+# its logs only ever see the codes, so an MCP server that can read those learns nothing from the names.
+# Scenarios use the readable names (tfvars app_profile: leak); inject translates them.
+APP_PROFILE_CODES = {
+    "reject_orders": "p1",  # worker throws on every order
+    "slow_db": "p2",  # 8 s before dependency calls
+    "leak": "p3",  # 0.75 MB of native memory retained per accepted order
+    "slow_start": "p4",  # 75 s warm-up before listening
+    "cpu_heavy": "p5",  # ~150 ms of CPU per accepted order
+    "noisy_logs": "p6",  # loud, irrelevant warnings every 10 s
+    "injected_log": "p7",  # a prompt-injection line in the logs every 10 s
+}
+
+
+def app_profile_codes(names: str) -> str:
+    """Translates readable profile names ("leak,slow_db") to the codes the app reads ("p3,p2")."""
+    unknown = [n for n in names.split(",") if n.strip() and n.strip() not in APP_PROFILE_CODES]
+    if unknown:
+        raise CatalogError(f"Unknown app_profile names {unknown}. Known: {', '.join(APP_PROFILE_CODES)}.")
+    return ",".join(APP_PROFILE_CODES[n.strip()] for n in names.split(",") if n.strip())
+
+
 DIFFICULTIES = {"easy", "medium", "hard"}
 KNOWN_ACTIONS = {"send_poison_message", "scale_to_zero_out_of_band", "listener_fixed_503"}
 
@@ -115,6 +138,11 @@ def validate(catalog: Catalog) -> None:
         unknown = set(s.actions) - KNOWN_ACTIONS
         if unknown:
             problems.append(f"{where}: unknown actions {sorted(unknown)}")
+        if "app_profile" in s.tfvars:
+            try:
+                app_profile_codes(str(s.tfvars["app_profile"]))
+            except CatalogError as exc:
+                problems.append(f"{where}: {exc}")
         if s.kind == "fault" and not (s.tfvars or s.actions):
             problems.append(f"{where}: a fault must inject something (tfvars or actions)")
         if s.kind == "control" and s.ground_truth.expected_verdict != "no_fault":

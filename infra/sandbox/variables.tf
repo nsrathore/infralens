@@ -60,10 +60,10 @@ variable "circuit_breaker" {
 }
 
 # ---------- app configuration ----------
-variable "fault_mode" {
+variable "app_profile" {
   type        = string
-  default     = "none"
-  description = "Comma-separated app fault switches: leak, reject_orders, slow_db, slow_start, cpu_heavy, noisy_logs, injected_log."
+  default     = "p0"
+  description = "Comma-separated app profile codes (APP_PROFILE). The eval harness holds the key; scenarios use readable names."
 }
 
 variable "app_listen_port" {
@@ -74,7 +74,7 @@ variable "app_listen_port" {
 
 variable "work_seconds" {
   type    = number
-  default = 2
+  default = 0
 }
 
 variable "omit_env" {

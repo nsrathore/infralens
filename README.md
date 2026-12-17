@@ -32,7 +32,7 @@ incidents/scenarios.yaml: 20 seeded faults + 1 prompt-injection probe + 2 contro
 | --- | --- |
 | `src/InfraLens.Server` | MCP host and tools. `Safety/` (tiers, scope, budget, redaction, guard), `Audit/`, `Tools/`. |
 | `tests/InfraLens.Server.Tests` | xUnit v3 tests for the safety pipeline and tool output shaping. |
-| `sandbox/app` | The system under test: a small orders API + SQS worker with `FAULT_MODE` switches. |
+| `sandbox/app` | The system under test: a small orders API + SQS worker with `APP_PROFILE` switches (opaque codes; the key is in the eval harness). |
 | `infra/bootstrap` | Apply once: Terraform state bucket, $20/month budget alarm, ECR repository. |
 | `infra/iam` | Apply once: one IAM role per tier (`infralens-reader`, `infralens-operator`) and the audit table. |
 | `infra/sandbox` | The environment under test. Every fault is a variable; destroy it after each session. |

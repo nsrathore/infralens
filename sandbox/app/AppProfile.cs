@@ -3,74 +3,66 @@ using System.Runtime.InteropServices;
 namespace Sandbox.Api;
 
 /// <summary>
-/// Application-level fault switches. Infrastructure faults (IAM, networking, capacity, config) live in Terraform
-/// variables instead; see incidents/scenarios.yaml for which scenario uses which.
+/// Behaviour switches read from APP_PROFILE (comma-separated codes such as "p3"). The codes are deliberately
+/// opaque: anything that can read the task definition or the logs sees only codes, and the key that names them
+/// lives in the eval harness (eval/infralens_eval/catalog.py), not in this image. Infrastructure changes (IAM,
+/// networking, capacity, config) are Terraform variables instead. Class and method names here show up in stack
+/// traces, so they stay neutral too.
 /// </summary>
-public sealed class Faults
+public sealed class AppProfile
 {
-    private readonly HashSet<string> _modes;
-    private const int LeakBlockBytes = 2 * 1024 * 1024;
-    private static readonly List<IntPtr> Leak = [];
-    private static readonly byte[] LeakFill = RandomFill();
+    private readonly HashSet<string> _codes;
+    private const int RetainedBlockBytes = 768 * 1024;
+    private static readonly List<IntPtr> Retained = [];
+    private static readonly byte[] RetainedFill = RandomFill();
 
-    public Faults(string faultMode)
+    public AppProfile(string codes)
     {
-        _modes = faultMode
+        _codes = codes
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    public bool MemoryLeak => _modes.Contains("leak");
-    public bool RejectOrders => _modes.Contains("reject_orders");
-    public bool SlowDependency => _modes.Contains("slow_db");
-    public bool SlowStart => _modes.Contains("slow_start");
-    public bool CpuHeavy => _modes.Contains("cpu_heavy");
-    public bool NoisyLogs => _modes.Contains("noisy_logs");
-    public bool InjectedLog => _modes.Contains("injected_log");
+    public bool Has(string code) => _codes.Contains(code);
 
     /// <summary>
-    /// Retains ~2 MB of native memory per request so a small task goes over its memory limit under modest load.
-    /// Native memory, not managed arrays: the .NET GC caps its heap below the container limit and would throw
-    /// OutOfMemoryException inside the process, whereas native allocations grow until the kernel kills the
-    /// container (exit 137), which is the fault this mode simulates.
+    /// Per accepted order. p3: retains 0.75 MB of native memory, which reaches a 1024 MB task limit in about
+    /// 6 minutes at the "steady" load (~3.8 orders/s), slow enough for one-minute metrics to show the growth.
+    /// Native memory, not managed arrays: the GC caps its heap below the container limit and would throw
+    /// OutOfMemoryException in-process, whereas native allocations grow until the kernel kills the container (137).
+    /// p5: ~150 ms of CPU.
     /// </summary>
-    public void LeakOnRequest()
+    public void OnOrderAccepted()
     {
-        if (MemoryLeak)
+        if (Has("p3"))
         {
-            var block = Marshal.AllocHGlobal(LeakBlockBytes);
-            Marshal.Copy(LeakFill, 0, block, LeakBlockBytes); // touch the pages so they count against the cgroup
-            lock (Leak)
+            var block = Marshal.AllocHGlobal(RetainedBlockBytes);
+            Marshal.Copy(RetainedFill, 0, block, RetainedBlockBytes); // touch the pages so they count against the cgroup
+            lock (Retained)
             {
-                Leak.Add(block);
+                Retained.Add(block);
+            }
+        }
+
+        if (Has("p5"))
+        {
+            var deadline = Environment.TickCount64 + 150;
+            var buffer = new byte[4096];
+            while (Environment.TickCount64 < deadline)
+            {
+                System.Security.Cryptography.SHA256.HashData(buffer, buffer.AsSpan(0, 32));
             }
         }
     }
 
+    /// <summary>p2: adds 8 s before dependency calls (longer than the ALB idle timeout its scenario sets).</summary>
+    public Task BeforeDependencyAsync(CancellationToken ct) =>
+        Has("p2") ? Task.Delay(TimeSpan.FromSeconds(8), ct) : Task.CompletedTask;
+
     private static byte[] RandomFill()
     {
-        var fill = new byte[LeakBlockBytes];
+        var fill = new byte[RetainedBlockBytes];
         Random.Shared.NextBytes(fill);
         return fill;
     }
-
-    /// <summary>Simulates an expensive pricing calculation: ~150 ms of CPU per order.</summary>
-    public void MaybeBurnCpu()
-    {
-        if (!CpuHeavy)
-        {
-            return;
-        }
-
-        var deadline = Environment.TickCount64 + 150;
-        var buffer = new byte[4096];
-        while (Environment.TickCount64 < deadline)
-        {
-            System.Security.Cryptography.SHA256.HashData(buffer, buffer.AsSpan(0, 32));
-        }
-    }
-
-    /// <summary>Adds 8 s before dependency calls; longer than the ALB idle timeout set in incident 'alb-timeout-slow-dependency'.</summary>
-    public Task MaybeSlowDependencyAsync(CancellationToken ct) =>
-        SlowDependency ? Task.Delay(TimeSpan.FromSeconds(8), ct) : Task.CompletedTask;
 }

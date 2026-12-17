@@ -11,7 +11,7 @@ public sealed class OrderWorker(
     IAmazonSQS sqs,
     IAmazonDynamoDB dynamo,
     SandboxSettings settings,
-    Faults faults,
+    AppProfile profile,
     ILogger<OrderWorker> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -57,7 +57,7 @@ public sealed class OrderWorker(
                 throw new JsonException("Order message has no orderId");
             }
 
-            if (faults.RejectOrders)
+            if (profile.Has("p1"))
             {
                 throw new InvalidOperationException($"Order {order.OrderId} failed validation: unsupported currency 'null'");
             }

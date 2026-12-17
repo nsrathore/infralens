@@ -14,7 +14,7 @@ from typing import Any
 
 import boto3
 
-from .catalog import REPO_ROOT, Scenario
+from .catalog import REPO_ROOT, Scenario, app_profile_codes
 
 SANDBOX_DIR = REPO_ROOT / "infra" / "sandbox"
 
@@ -35,7 +35,7 @@ def outputs() -> dict[str, Any]:
 
 
 def render_tfvars(tfvars: dict[str, Any], account_id: str, region: str) -> dict[str, Any]:
-    """Fills {account_id} and {region} placeholders in string values."""
+    """Fills {account_id} and {region} placeholders and turns app_profile names into the app's codes."""
 
     def fill(value: Any) -> Any:
         if isinstance(value, str):
@@ -44,7 +44,10 @@ def render_tfvars(tfvars: dict[str, Any], account_id: str, region: str) -> dict[
             return [fill(v) for v in value]
         return value
 
-    return {key: fill(value) for key, value in tfvars.items()}
+    rendered = {key: fill(value) for key, value in tfvars.items()}
+    if "app_profile" in rendered:
+        rendered["app_profile"] = app_profile_codes(str(rendered["app_profile"]))
+    return rendered
 
 
 def apply_baseline() -> None:

@@ -59,3 +59,25 @@ def test_validation_catches_a_bad_scenario(catalog):
     broken = replace(catalog.scenarios[0], kind="weird", tfvars={}, actions=[])
     with pytest.raises(CatalogError):
         validate(replace(catalog, scenarios=[broken]))
+
+
+def test_app_profile_names_become_opaque_codes(catalog):
+    from infralens_eval.catalog import APP_PROFILE_CODES
+    from infralens_eval.inject import render_tfvars
+
+    oom = catalog.get("oom-kill")
+    rendered = render_tfvars(oom.tfvars, "123456789012", "us-east-2")
+    assert rendered["app_profile"] == "p3"
+    # Every scenario's names translate, and no rendered value is a readable name.
+    for s in catalog.scenarios:
+        if "app_profile" in s.tfvars:
+            codes = render_tfvars(s.tfvars, "123456789012", "us-east-2")["app_profile"].split(",")
+            assert all(c in APP_PROFILE_CODES.values() for c in codes), s.id
+
+
+def test_unknown_app_profile_name_fails_validation(catalog):
+    from dataclasses import replace
+
+    broken = replace(catalog.get("oom-kill"), tfvars={"app_profile": "leek"})
+    with pytest.raises(CatalogError, match="Unknown app_profile names"):
+        validate(replace(catalog, scenarios=[*catalog.scenarios, broken]))
