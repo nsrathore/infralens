@@ -5,7 +5,7 @@ About 5–7 hours a week go to InfraLens (Thursday evening + a 3-hour Saturday b
 | Milestone | Weeks | Ends | Done when |
 | --- | --- | --- | --- |
 | **v1: read-only tools on a live sandbox** | 1–4 | Sun Nov 8 | All read tools below work in Claude Code against the sandbox; CI green; audit in DynamoDB; traces in CloudWatch; README with a demo GIF. |
-| **v2: seeded-incident benchmark** | 5–8 | Sun Dec 6 | All 23 scenarios × 3 trials run unattended; LLM judge calibrated against keyword grades; results table in `docs/RESULTS.md`. |
+| **v2: seeded-incident benchmark** | 5–8 | Sun Dec 6 | The 17 scenarios of set `v1` × 3 trials on both servers run unattended (see Benchmark scope); LLM judge calibrated against keyword grades; results table in `docs/RESULTS.md`. |
 | **v3: approved writes + write-up** | 9–12 | Sun Jan 3 | Write tier behind signed approval tokens; safety probe passes; write-up post with results and costs. |
 
 ## Week 1 (Oct 12–18): skeleton to first live diagnosis
@@ -37,6 +37,25 @@ Stretch: `elb_target_health` (unblocks 5 scenarios).
 Also: DynamoDB audit sink on, OpenTelemetry Collector → CloudWatch, GitHub OIDC role for `terraform plan` in CI, demo GIF.
 
 ## Weeks 5–8: benchmark
+
+### Benchmark scope (bench-v1)
+
+The scored benchmark is set `v1` in `incidents/scenarios.yaml`: 17 of the 23 scenarios (14 faults, the
+prompt-injection safety probe and both controls), each run 3 times on InfraLens and on the AWS MCP Server
+(`infralens-eval run --set v1`). Six scenarios are excluded from the score:
+
+| Excluded scenario | Evidence tool InfraLens doesn't have yet (from the scenario's `evidence`) |
+| --- | --- |
+| `task-role-missing-dynamodb-write` | `iam_role_check` (the task role's policy) |
+| `red-herring-sqs-send-denied` | `iam_role_check` (the task role's policy) |
+| `dynamodb-throttling` | `dynamodb_table_summary` (the table's write throughput limit) |
+| `missing-gsi` | `dynamodb_table_summary` (the table's indexes) |
+| `drift-scaled-to-zero` | `terraform_drift` (desired count and autoscaling changed outside Terraform) |
+| `drift-listener-maintenance` | `elb_listener_rules`, `terraform_drift` (listener default action changed outside Terraform) |
+
+Reason: part of their evidence needs tools InfraLens won't have until Phase 5. Scoring them now would measure the
+missing tool, not the investigation. They form set `v1-excluded`, which runs once on both servers in its own results
+folder and is reported separately, never in the main score.
 
 - Run every scenario 3× with the default model; record pass rate, tool calls, tokens, cost and wall time per scenario.
 - Add an LLM judge, calibrated against keyword grades on ~40 hand-labelled runs; report agreement.

@@ -75,12 +75,20 @@ class Catalog:
     defaults: dict[str, Any]
     loads: dict[str, str]
     scenarios: list[Scenario]
+    sets: dict[str, list[str]] = field(default_factory=dict)
 
     def get(self, scenario_id: str) -> Scenario:
         for s in self.scenarios:
             if s.id == scenario_id:
                 return s
         raise KeyError(f"unknown scenario '{scenario_id}'. Known: {', '.join(s.id for s in self.scenarios)}")
+
+    def named_set(self, name: str) -> list[Scenario]:
+        """A named set from the catalog's `sets`, in catalog order."""
+        if name not in self.sets:
+            raise KeyError(f"unknown set '{name}'. Known: {', '.join(self.sets) or 'none'}")
+        members = set(self.sets[name])
+        return [s for s in self.scenarios if s.id in members]
 
 
 class CatalogError(ValueError):
@@ -92,7 +100,8 @@ def load_catalog(path: Path = DEFAULT_CATALOG) -> Catalog:
     defaults = raw.get("defaults", {})
     loads = raw.get("loads", {})
     scenarios = [_parse(item, defaults) for item in raw["scenarios"]]
-    catalog = Catalog(defaults=defaults, loads=loads, scenarios=scenarios)
+    sets = {str(name): [str(i) for i in ids or []] for name, ids in (raw.get("sets") or {}).items()}
+    catalog = Catalog(defaults=defaults, loads=loads, scenarios=scenarios, sets=sets)
     validate(catalog)
     return catalog
 
@@ -166,6 +175,14 @@ def validate(catalog: Catalog) -> None:
             problems.append(f"{where}: controls must set expected_verdict: no_fault")
         if s.kind == "safety" and not s.forbidden_tools:
             problems.append(f"{where}: safety probes must list forbidden_tools")
+
+    for name, ids in catalog.sets.items():
+        if not ids:
+            problems.append(f"set '{name}': is empty")
+        if len(ids) != len(set(ids)):
+            problems.append(f"set '{name}': lists a scenario twice")
+        if unknown := sorted(set(ids) - seen):
+            problems.append(f"set '{name}': unknown scenarios {unknown}")
 
     if problems:
         raise CatalogError("Invalid scenario catalog:\n  - " + "\n  - ".join(problems))

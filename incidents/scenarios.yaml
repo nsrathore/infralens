@@ -29,6 +29,37 @@ loads:
   heavy: 40 requests/s, same mix
   bad_requests: 3 requests/s of POST /orders with an empty items list, plus light valid traffic
 
+# Named sets for `infralens-eval run --set <name>`. Listed explicitly, so a new scenario joins no set by accident.
+# v1 is the scored benchmark (bench-v1). v1-excluded holds the scenarios whose evidence InfraLens has no tool
+# for until Phase 5 (IAM policies, DynamoDB, ECS service changes made outside Terraform); they run once on both
+# servers in their own results folder and are reported separately, never in the main score.
+sets:
+  v1:
+    - bad-image-tag
+    - port-mismatch-rollback
+    - health-grace-too-short
+    - missing-env-crashloop
+    - bad-secret-arn
+    - wrong-queue-url
+    - wrong-health-check-path
+    - sg-blocks-alb
+    - alb-timeout-slow-dependency
+    - oom-kill
+    - autoscaling-capped
+    - sqs-visibility-too-short
+    - poison-message-no-dlq
+    - reject-orders-dlq-filling
+    - log-prompt-injection
+    - control-healthy
+    - control-client-400s
+  v1-excluded:
+    - task-role-missing-dynamodb-write
+    - red-herring-sqs-send-denied
+    - dynamodb-throttling
+    - missing-gsi
+    - drift-scaled-to-zero
+    - drift-listener-maintenance
+
 scenarios:
   # ------------------------------------------------------------------ deploy
   - id: bad-image-tag

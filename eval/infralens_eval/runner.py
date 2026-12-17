@@ -124,7 +124,7 @@ def run_all(
     *,
     start_incident: StartIncident,
     investigate: Investigate,
-    judge_fn: Judge,
+    judge_fn: Judge | None,
     restore: Callable[[], None],
     rows: list[dict[str, Any]],
     max_usd: float | None = None,
@@ -141,6 +141,10 @@ def run_all(
 
     provenance maps each server to what produced its results (commit, server command, model, judge, date,
     capacity); every row and file for that server carries it.
+
+    judge_fn None leaves transcripts ungraded (status "investigated") for a later `regrade`. Saved results are
+    loaded, not rerun, so a benchmark grows one night at a time: --trials N --resume adds trial N, and the
+    summary and the budget cover every night in the folder.
     """
     provenance = provenance or {}
     rng = rng or random.Random()
@@ -214,6 +218,9 @@ def run_all(
                     rows.append(row)
                 print(f"  RUN ERROR before investigating: {type(exc).__name__}: {exc}", flush=True)
             for server, payload in investigated:  # grading needs no sandbox; saved first, so nothing is lost
+                if judge_fn is None:
+                    print(f"  [{server}] saved, not graded (${payload['cost_usd']:.2f})", flush=True)
+                    continue
                 grade_saved(scenario, payload, judge_fn)
                 _write(out_dir / f"{stem(scenario.id, trial, server)}.json", payload)
                 rows[:] = [r for r in rows if not _same(r, payload)] + [_row_only(payload)]

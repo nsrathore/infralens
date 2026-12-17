@@ -12,7 +12,7 @@ from infralens_eval.catalog import load_catalog
 from infralens_eval.judge import Judgement
 from infralens_eval.prices import BudgetExceeded
 from infralens_eval.ready import ReadyResult
-from infralens_eval.runner import needs_regrade, regrade, run_all, summarize
+from infralens_eval.runner import needs_regrade, regrade, run_all, spent_usd, summarize
 
 T0 = datetime(2026, 12, 17, 5, 0, tzinfo=UTC)
 GOOD = {
@@ -101,7 +101,7 @@ def _provenance(server):
     }
 
 
-def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed=7):
+def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed=7, grade=True):
     rows = []
     run_all(
         runs,
@@ -109,7 +109,7 @@ def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed
         tmp_path,
         start_incident=world.start_incident,
         investigate=world.investigate,
-        judge_fn=world.judge,
+        judge_fn=world.judge if grade else None,
         restore=world.restore,
         rows=rows,
         max_usd=max_usd,
@@ -354,3 +354,40 @@ def test_regrade_names_the_new_judge_and_keeps_the_one_the_run_used(catalog, run
     assert provenance["judge"] == "claude-opus-5-5 effort=high judge-v2 (new)"
     assert provenance["judge_at_run"] == "claude-opus-5-5 effort=high judge-v1 (h)"
     assert provenance["commit"] == "abc123"
+
+
+def test_three_nights_add_one_trial_each_ungraded_then_one_regrade(catalog, tmp_path):
+    # Night N: --trials N --resume <folder>, with the cap growing each night (6, 11, 16 in the real plan).
+    scenarios = [catalog.get("oom-kill"), catalog.get("control-healthy")]
+    for night, cap in ((1, 0.6), (2, 1.1), (3, 1.6)):
+        world = World()
+        plan = [(s, t) for t in range(1, night + 1) for s in scenarios]
+        rows = _run(world, plan, tmp_path, grade=False, max_usd=cap)
+        injected = sorted(e for e in world.events if e.startswith("inject"))
+        assert injected == ["inject control-healthy", "inject oom-kill"]  # only the new trial is injected
+        assert not [e for e in world.events if e.startswith("judge")]  # grading waits for the batch
+        assert len(rows) == 4 * night  # earlier nights' results are loaded, so the summary covers all of them
+    assert {r["status"] for r in rows} == {"investigated"} and len(rows) == 12
+    assert spent_usd(rows) == pytest.approx(12 * 0.10)
+
+    judge = World()
+    graded = regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        judge.judge,
+        everything=False,
+        prompt_version="judge-v1",
+        prompt_hash="h",
+        max_usd=7,
+    )
+    assert {r["status"] for r in graded} == {"graded"} and len(graded) == 12
+    assert judge.events.count("judge oom-kill") == 6  # faults only: controls are graded on the verdict line
+    summary = summarize(tmp_path, graded, {"servers": ["infralens", "aws"]})
+    assert all(s["graded"] == 6 for s in summary["per_server"].values())
+
+
+def test_each_nights_cap_counts_the_earlier_nights(catalog, tmp_path):
+    oom = catalog.get("oom-kill")
+    _run(World(cost=0.30), [(oom, 1)], tmp_path, grade=False)  # night 1 spends 0.60
+    rows = _run(World(cost=0.30), [(oom, 1), (oom, 2)], tmp_path, grade=False, max_usd=0.80)
+    assert [r["status"] for r in rows if r["trial"] == 2] == ["budget_stopped"]  # 0.20 left, needs 0.30

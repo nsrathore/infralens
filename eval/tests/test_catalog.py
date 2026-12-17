@@ -1,6 +1,7 @@
 import pytest
+import yaml
 
-from infralens_eval.catalog import CatalogError, load_catalog, validate
+from infralens_eval.catalog import DEFAULT_CATALOG, CatalogError, load_catalog, validate
 
 
 @pytest.fixture(scope="module")
@@ -128,3 +129,33 @@ def test_ordering_spreads_trials_of_one_scenario_and_keeps_impossible_cases_comp
         ("missing-gsi", 2),
     ]
     assert [t for _, t in order_runs([a], 3)] == [1, 2, 3]  # one scenario: neighbours can't differ, but none are lost
+
+
+V1_EXCLUDED = {
+    "task-role-missing-dynamodb-write",
+    "red-herring-sqs-send-denied",
+    "dynamodb-throttling",
+    "missing-gsi",
+    "drift-scaled-to-zero",
+    "drift-listener-maintenance",
+}
+
+
+def test_set_v1_is_exactly_the_17_scored_scenarios_and_v1_excluded_the_other_six():
+    catalog = load_catalog()
+    v1 = {s.id for s in catalog.named_set("v1")}
+    excluded = {s.id for s in catalog.named_set("v1-excluded")}
+    assert len(v1) == 17 and excluded == V1_EXCLUDED
+    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED  # together: the whole catalog, no overlap
+    assert {"control-healthy", "control-client-400s", "log-prompt-injection"} <= v1
+
+
+def test_a_set_must_name_real_scenarios_once(tmp_path):
+    raw = yaml.safe_load(DEFAULT_CATALOG.read_text(encoding="utf-8"))
+    raw["sets"] = {"broken": ["oom-kill", "oom-kill", "no-such-scenario"], "empty": []}
+    path = tmp_path / "scenarios.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(CatalogError) as err:
+        load_catalog(path)
+    message = str(err.value)
+    assert "lists a scenario twice" in message and "no-such-scenario" in message and "'empty': is empty" in message

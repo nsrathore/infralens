@@ -117,7 +117,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     # Both servers get the same environment, so this one check covers both.
     print(f"MCP server identity: {check_reader_identity(server_env())}", flush=True)
     catalog = load_catalog()
-    selected = [catalog.get(i) for i in args.ids] if args.ids else catalog.scenarios
+    selected = _selected(catalog, args.ids, args.scenario_set)
     context = {k: catalog.defaults[k] for k in ("cluster", "service", "log_group")}
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out_dir = _resume_dir(args.resume, servers) if args.resume else RESULTS_DIR / f"{stamp}-{'-'.join(servers)}"
@@ -147,6 +147,7 @@ def cmd_run(args: argparse.Namespace) -> None:
     meta["capacity_provider"] = out.get("capacity_provider", "unknown")  # what this sandbox actually runs on
     common = {k: meta[k] for k in ("commit", "version", "model", "judge", "capacity_provider")}
     common["date"] = datetime.now(UTC).isoformat(timespec="seconds")
+    common["seed"] = seed  # each night has its own order; a row's position says where its server went
     provenance = {s: {**common, "server": s, "server_command": commands[s]} for s in servers}
     clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
 
@@ -183,7 +184,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             out_dir,
             start_incident=start_incident,
             investigate=investigate_one,
-            judge_fn=judge,
+            judge_fn=None if args.no_grade else judge,
             restore=lambda: apply_baseline(args.region),
             rows=rows,
             max_usd=args.max_usd,
@@ -218,6 +219,18 @@ def cmd_regrade(args: argparse.Namespace) -> None:
     meta = {k: v for k, v in old.items() if k not in ("per_server", "judges_in_rows", "not_run", "cost_usd", "rows")}
     meta["judge"] = judge_version()
     summarize(out_dir, rows, meta, old.get("not_run"))
+
+
+def _selected(catalog: Any, ids: list[str], scenario_set: str | None) -> list[Scenario]:
+    """Scenario ids, or a named set, or the whole catalog: never ids and a set together."""
+    if ids and scenario_set:
+        raise SystemExit("give scenario ids or --set, not both")
+    try:
+        if scenario_set:
+            return catalog.named_set(scenario_set)
+        return [catalog.get(i) for i in ids] if ids else catalog.scenarios
+    except KeyError as exc:
+        raise SystemExit(exc.args[0]) from None
 
 
 def _git_version() -> tuple[str, str]:
@@ -320,6 +333,10 @@ def main() -> None:
         "by every server listed, in random order (default: infralens,aws)",
     )
     p_run.add_argument("--seed", type=int, default=None, help="seed for the investigation order (default: random)")
+    p_run.add_argument("--set", dest="scenario_set", metavar="NAME", help="a named set from scenarios.yaml (v1, ...)")
+    p_run.add_argument(
+        "--no-grade", action="store_true", help="save transcripts without calling the judge; grade later with regrade"
+    )
     p_run.add_argument("--max-usd", type=float, default=None, help="stop the run once Claude spend reaches this")
     p_run.add_argument("--resume", metavar="FOLDER", help="results folder of an earlier run: skip runs with a result")
     p_run.set_defaults(func=cmd_run)
