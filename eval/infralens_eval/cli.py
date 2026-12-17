@@ -136,7 +136,15 @@ def cmd_run(args: argparse.Namespace) -> None:
             if ready.ready:
                 prompt = report_with_start(scenario.report, injected_at)
                 left = None if args.max_usd is None else args.max_usd - spent_usd(rows)
-                transcript = asyncio.run(investigate(prompt, context, model=args.model, budget_usd=left))
+                transcript = asyncio.run(
+                    investigate(
+                        prompt,
+                        context,
+                        model=args.model,
+                        budget_usd=left,
+                        server_log=out_dir / f"{scenario.id}-{trial}.server.log",
+                    )
+                )
         row = {**base_row, "ready": asdict(ready), "load": asdict(load.stats)}
         if transcript is None:
             print("  INJECTION FAILED: left out of the score", flush=True)

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
 
 import anthropic
 import boto3
@@ -131,15 +133,34 @@ async def investigate(
     model: str = DEFAULT_MODEL,
     server_command: str = DEFAULT_SERVER,
     budget_usd: float | None = None,
+    server_log: Path | None = None,
 ) -> Transcript:
     """Runs one investigation. The caller checks the server identity first (cmd_run does, once per run)."""
     command, *args = shlex.split(server_command)
     env = server_env()
     params = StdioServerParameters(command=command, args=args, env=env)
-    client = anthropic.AsyncAnthropic()
     started = time.monotonic()
 
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+    # The server's stderr (startup lines, its audit log) goes to server_log, appended, instead of the terminal.
+    errlog = server_log.open("a", encoding="utf-8") if server_log else sys.stderr
+    try:
+        return await _investigate(params, errlog, report, context, model, budget_usd, started)
+    finally:
+        if server_log:
+            errlog.close()
+
+
+async def _investigate(
+    params: StdioServerParameters,
+    errlog: TextIO,
+    report: str,
+    context: dict[str, str],
+    model: str,
+    budget_usd: float | None,
+    started: float,
+) -> Transcript:
+    client = anthropic.AsyncAnthropic()
+    async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         tools = [_tool_schema(t) for t in (await session.list_tools()).tools]
 

@@ -171,7 +171,7 @@ def test_the_system_prompt_carries_a_cache_breakpoint():
 
     from infralens_eval import agent
 
-    source = inspect.getsource(agent.investigate)
+    source = inspect.getsource(agent._investigate)
     assert '"cache_control": {"type": "ephemeral"}' in source and "system=system" in source
 
 
