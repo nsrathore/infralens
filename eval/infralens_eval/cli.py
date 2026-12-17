@@ -101,7 +101,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 
     from .agent import check_reader_identity, investigate, server_command, server_env
     from .inject import apply_baseline, inject, outputs
-    from .judge import judge
+    from .judge import judge, judge_version
     from .load import LoadGenerator
     from .ready import ReadyContext, wait_until_ready
     from .runner import Incident, run_all, summarize
@@ -126,11 +126,16 @@ def cmd_run(args: argparse.Namespace) -> None:
     for s, command in commands.items():
         print(f"Server {s}: {command}", flush=True)
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(2**32)
+    commit, version = _git_version()
+    if version.endswith("-dirty") or commit == "unknown":
+        print(f"WARNING: running from {version}, not a clean commit: results can't be tied to the code that made them")
     meta = {
+        "commit": commit,
+        "version": version,
         "servers": servers,
         "server_commands": commands,
         "model": args.model,
-        "judge": f"{JUDGE_MODEL} {JUDGE_PROMPT_VERSION}",
+        "judge": judge_version(),
         "max_usd": args.max_usd,
         "prices_checked": price.checked,
         "seed": seed,  # the order servers investigate in: rerun with --seed to repeat it
@@ -139,6 +144,10 @@ def cmd_run(args: argparse.Namespace) -> None:
     apply_baseline(args.region)
     out = outputs()
     base_url = out["alb_url"]
+    meta["capacity_provider"] = out.get("capacity_provider", "unknown")  # what this sandbox actually runs on
+    common = {k: meta[k] for k in ("commit", "version", "model", "judge", "capacity_provider")}
+    common["date"] = datetime.now(UTC).isoformat(timespec="seconds")
+    provenance = {s: {**common, "server": s, "server_command": commands[s]} for s in servers}
     clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
 
     @contextmanager
@@ -179,6 +188,7 @@ def cmd_run(args: argparse.Namespace) -> None:
             rows=rows,
             max_usd=args.max_usd,
             rng=random.Random(seed),
+            provenance=provenance,
         )
     finally:
         summarize(out_dir, rows, meta, planned)
@@ -187,7 +197,7 @@ def cmd_run(args: argparse.Namespace) -> None:
 def cmd_regrade(args: argparse.Namespace) -> None:
     """Grades saved transcripts again: those never graded, those the judge failed on, and those judged by
     another prompt version (or all, with --all). Costs judge calls only; no sandbox needed."""
-    from .judge import judge, prompt_hash
+    from .judge import judge, judge_version, prompt_hash
     from .runner import regrade, summarize
 
     out_dir = _resume_dir(args.folder, None)
@@ -201,12 +211,24 @@ def cmd_regrade(args: argparse.Namespace) -> None:
         prompt_version=JUDGE_PROMPT_VERSION,
         prompt_hash=prompt_hash(),
         max_usd=args.max_usd,
+        judge_version=judge_version(),
     )
     summary_file = out_dir / "summary.json"
     old = json.loads(summary_file.read_text(encoding="utf-8")) if summary_file.exists() else {}
     meta = {k: v for k, v in old.items() if k not in ("per_server", "judges_in_rows", "not_run", "cost_usd", "rows")}
-    meta["judge"] = f"{JUDGE_MODEL} {JUDGE_PROMPT_VERSION}"
+    meta["judge"] = judge_version()
     summarize(out_dir, rows, meta, old.get("not_run"))
+
+
+def _git_version() -> tuple[str, str]:
+    """The commit the harness and InfraLens are built from, and `git describe` (bench-v1, or -dirty)."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        result = subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else "unknown"
+
+    return git("rev-parse", "HEAD"), git("describe", "--tags", "--always", "--dirty")
 
 
 def _servers(value: str) -> list[str]:

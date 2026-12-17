@@ -88,6 +88,19 @@ class World:
         self.events.append("restore")
 
 
+def _provenance(server):
+    return {
+        "commit": "abc123",
+        "version": "bench-v1",
+        "server": server,
+        "server_command": f"{server}-cmd",
+        "model": "claude-sonnet-5-5",
+        "judge": "claude-opus-5-5 effort=high judge-v1 (h)",
+        "date": "2026-12-18T09:00:00+00:00",
+        "capacity_provider": "FARGATE",
+    }
+
+
 def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed=7):
     rows = []
     run_all(
@@ -101,6 +114,7 @@ def _run(world, runs, tmp_path, servers=("infralens", "aws"), max_usd=None, seed
         rows=rows,
         max_usd=max_usd,
         rng=random.Random(seed),
+        provenance={s: _provenance(s) for s in servers},
     )
     return rows
 
@@ -305,3 +319,38 @@ def test_resume_retries_injection_failed_left_in_a_result_file_by_older_runs(run
     assert world.events.count("inject oom-kill") == 1
     assert [r["status"] for r in rows if r["server"] == "aws"] == ["graded"]
     assert json.loads((tmp_path / "oom-kill-1-aws.json").read_text())["status"] == "graded"
+
+
+def test_every_result_and_error_file_says_what_produced_it(catalog, runs, tmp_path):
+    for name, world, kwargs in [
+        ("ok", World(), {}),
+        ("not_ready", World(ready=False), {}),
+        ("inject_error", World(inject_fails=True), {}),
+        ("crash", World(fail={"aws"}), {}),
+        ("budget", World(cost=0.30), {"max_usd": 0.20}),
+    ]:
+        (tmp_path / name).mkdir()
+        rows = _run(world, runs[:1], tmp_path / name, **kwargs)
+        files = list((tmp_path / name).glob("oom-kill-1-*.json"))
+        assert files, name
+        for f in files:
+            server = f.name.split("-")[3].split(".")[0]
+            assert json.loads(f.read_text())["provenance"] == _provenance(server), (name, f.name)
+        assert all(r["provenance"]["server"] == r["server"] for r in rows), name
+
+
+def test_regrade_names_the_new_judge_and_keeps_the_one_the_run_used(catalog, runs, tmp_path):
+    _run(World(), runs[:1], tmp_path)
+    regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        World().judge,
+        everything=True,
+        prompt_version="judge-v2",
+        prompt_hash="new",
+        judge_version="claude-opus-5-5 effort=high judge-v2 (new)",
+    )
+    provenance = json.loads((tmp_path / "oom-kill-1-aws.json").read_text())["provenance"]
+    assert provenance["judge"] == "claude-opus-5-5 effort=high judge-v2 (new)"
+    assert provenance["judge_at_run"] == "claude-opus-5-5 effort=high judge-v1 (h)"
+    assert provenance["commit"] == "abc123"

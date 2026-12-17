@@ -129,6 +129,7 @@ def run_all(
     rows: list[dict[str, Any]],
     max_usd: float | None = None,
     rng: random.Random | None = None,
+    provenance: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """For each (scenario, trial): inject once, let each server that has no result yet investigate it in random
     order, grade the transcripts, and restore the sandbox whatever happened.
@@ -137,7 +138,11 @@ def run_all(
     injection is run_error for every pending server. Budget: no investigation starts once spending reaches
     max_usd, and one that reaches it mid-way is budget_stopped; either ends the run after the restore. A
     failed restore stops everything, since later runs would start from a broken sandbox.
+
+    provenance maps each server to what produced its results (commit, server command, model, judge, date,
+    capacity); every row and file for that server carries it.
     """
+    provenance = provenance or {}
     rng = rng or random.Random()
     for scenario, trial in runs:
         pending = []
@@ -171,7 +176,7 @@ def run_all(
                 with start_incident(scenario) as incident:
                     base |= {"injected_at": incident.injected_at.isoformat(), "ready": asdict(incident.ready)}
                     for position, server in enumerate(pending, start=1):
-                        row = {**base, "server": server, "position": position}
+                        row = {**base, "server": server, "position": position, "provenance": provenance.get(server)}
                         if not incident.ready.ready:
                             row |= {"status": "injection_failed", "passed": None, "load": incident.load_stats()}
                             # Not a result: the fault never showed, so --resume injects again for this server.
@@ -197,6 +202,7 @@ def run_all(
                     row = {
                         **base,
                         "server": server,
+                        "provenance": provenance.get(server),
                         "status": "run_error",
                         "passed": None,
                         "error": f"{type(exc).__name__}: {exc}",
@@ -310,8 +316,10 @@ def regrade(
     prompt_version: str,
     prompt_hash: str,
     max_usd: float | None = None,
+    judge_version: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Grades saved transcripts again and rewrites their files; returns every row in the folder."""
+    """Grades saved transcripts again and rewrites their files; returns every row in the folder. A regraded
+    file's provenance names the new judge, and keeps the one it was first graded by as judge_at_run."""
     rows, spent = [], 0.0
     for path in saved_results(out_dir):
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -326,6 +334,9 @@ def regrade(
                 # The earlier judge call was spent too: keep it in the run's total.
                 payload["regrade_cost_usd"] = round((payload.get("regrade_cost_usd") or 0.0) + before, 6)
                 payload["cost_usd"] = round(payload["cost_usd"] + payload["regrade_cost_usd"], 6)
+                if judge_version and payload.get("provenance"):
+                    payload["provenance"].setdefault("judge_at_run", payload["provenance"].get("judge"))
+                    payload["provenance"]["judge"] = judge_version
                 _write(path, payload)
                 _report(payload["server"], payload)
         rows.append(_row_only(payload))

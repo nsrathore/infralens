@@ -71,6 +71,11 @@ def prompt_hash() -> str:
     return hashlib.sha256(material.encode()).hexdigest()[:12]
 
 
+def judge_version() -> str:
+    """Names the judge exactly, for result files: model, effort, prompt version and the prompt's hash."""
+    return f"{JUDGE_MODEL} effort={JUDGE_EFFORT} {JUDGE_PROMPT_VERSION} ({prompt_hash()})"
+
+
 class JudgeError(RuntimeError):
     """The judge did not return a usable answer (refusal, truncation)."""
 

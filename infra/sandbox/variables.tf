@@ -153,3 +153,18 @@ variable "enable_dlq" {
   type    = bool
   default = true
 }
+
+variable "capacity_provider" {
+  type        = string
+  default     = "FARGATE"
+  description = <<-EOT
+    FARGATE (on-demand) or FARGATE_SPOT. On-demand is the default so benchmark runs can't mistake a Spot
+    interruption for a fault. sandbox-up, inject and restore all run terraform apply, so for Spot set
+    TF_VAR_capacity_provider=FARGATE_SPOT in the environment of every one of them, or the next apply moves
+    the service back to on-demand.
+  EOT
+  validation {
+    condition     = contains(["FARGATE", "FARGATE_SPOT"], var.capacity_provider)
+    error_message = "capacity_provider must be FARGATE or FARGATE_SPOT."
+  }
+}

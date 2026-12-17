@@ -46,3 +46,8 @@ output "alarm_names" {
     aws_cloudwatch_metric_alarm.queue_age.alarm_name,
   ]
 }
+
+output "capacity_provider" {
+  description = "Recorded in every result file: Spot interruptions would look like faults."
+  value       = var.capacity_provider
+}
