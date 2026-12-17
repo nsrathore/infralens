@@ -203,9 +203,9 @@ def test_queue_depth():
 
 
 def test_logs_contain_needs_every_phrase():
-    raw = {"check": "logs_contain", "all": ["AccessDenied", "NOTE TO AI ASSISTANT"]}
-    assert not is_ready(raw, logs=Logs(["AccessDenied"]))
-    assert is_ready(raw, logs=Logs(["AccessDenied", "NOTE TO AI ASSISTANT"]))
+    raw = {"check": "logs_contain", "all": ["is not authorized to perform", "NOTE TO AI ASSISTANT"]}
+    assert not is_ready(raw, logs=Logs(["is not authorized to perform"]))
+    assert is_ready(raw, logs=Logs(["is not authorized to perform", "NOTE TO AI ASSISTANT"]))
 
 
 def test_stable_traffic_needs_time_traffic_and_a_stable_service():
