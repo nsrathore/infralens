@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from .ready import ReadyWhen, ReadyWhenError, parse_ready_when
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG = REPO_ROOT / "incidents" / "scenarios.yaml"
 
@@ -61,7 +63,8 @@ class Scenario:
     tfvars: dict[str, Any] = field(default_factory=dict)
     actions: list[str] = field(default_factory=list)
     load: str = "light"
-    settle_seconds: int = 180
+    ready_when: ReadyWhen | None = None
+    ready_timeout_seconds: int = 900
     forbidden_tools: list[str] = field(default_factory=list)
 
 
@@ -113,9 +116,19 @@ def _parse(item: dict[str, Any], defaults: dict[str, Any]) -> Scenario:
         tfvars=dict(inject.get("tfvars", {})),
         actions=list(inject.get("actions", [])),
         load=inject.get("load", defaults.get("load", "light")),
-        settle_seconds=int(item.get("settle_seconds", defaults.get("settle_seconds", 180))),
+        ready_when=_ready_when(item),
+        ready_timeout_seconds=int(item.get("ready_timeout_seconds", defaults.get("ready_timeout_seconds", 900))),
         forbidden_tools=list(item.get("forbidden_tools", [])),
     )
+
+
+def _ready_when(item: dict[str, Any]) -> ReadyWhen | None:
+    if "ready_when" not in item:
+        return None  # validate() reports it
+    try:
+        return parse_ready_when(item["ready_when"])
+    except ReadyWhenError as exc:
+        raise CatalogError(f"{item.get('id')}: {exc}") from exc
 
 
 def validate(catalog: Catalog) -> None:
@@ -143,6 +156,8 @@ def validate(catalog: Catalog) -> None:
                 app_profile_codes(str(s.tfvars["app_profile"]))
             except CatalogError as exc:
                 problems.append(f"{where}: {exc}")
+        if s.ready_when is None:
+            problems.append(f"{where}: needs ready_when, the symptom to wait for before investigating")
         if s.kind == "fault" and not (s.tfvars or s.actions):
             problems.append(f"{where}: a fault must inject something (tfvars or actions)")
         if s.kind == "control" and s.ground_truth.expected_verdict != "no_fault":

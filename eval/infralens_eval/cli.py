@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import time
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,7 +73,12 @@ def cmd_inject(args: argparse.Namespace) -> None:
 
     scenario = load_catalog().get(args.id)
     inject(scenario, args.region)
-    print(f"Injected '{scenario.id}'. Give it ~{scenario.settle_seconds}s, then ask Claude:\n  {scenario.report}")
+    ready = scenario.ready_when
+    params = ", ".join(f"{k}={v}" for k, v in ready.params.items()) if ready else ""
+    print(
+        f"Injected '{scenario.id}'. Wait until {ready.check if ready else '?'}({params}) holds "
+        f"(up to {scenario.ready_timeout_seconds // 60} min), then ask Claude:\n  {scenario.report}"
+    )
 
 
 def cmd_restore(args: argparse.Namespace) -> None:
@@ -85,10 +89,13 @@ def cmd_restore(args: argparse.Namespace) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> None:
+    import boto3
+
     from .agent import investigate
     from .grader import grade
     from .inject import apply_baseline, inject, outputs
     from .load import LoadGenerator
+    from .ready import ReadyContext, wait_until_ready
 
     catalog = load_catalog()
     selected = [catalog.get(i) for i in args.ids] if args.ids else catalog.scenarios
@@ -98,21 +105,43 @@ def cmd_run(args: argparse.Namespace) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     apply_baseline(args.region)
-    base_url = outputs()["alb_url"]
+    out = outputs()
+    base_url = out["alb_url"]
+    clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
     rows = []
     for scenario in selected:
         for trial in range(args.trials):
             print(f"[{scenario.id} #{trial + 1}] injecting…", flush=True)
+            injected_at = datetime.now(UTC)
             inject(scenario, args.region)
+            transcript = None
             with LoadGenerator(base_url, scenario.load) as load:
-                time.sleep(scenario.settle_seconds)
-                transcript = asyncio.run(investigate(scenario.report, context, model=args.model))
-            result = grade(scenario, transcript.diagnosis, transcript.tools_called)
-            row = {
+                ctx = ReadyContext(clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}))
+                ready = wait_until_ready(scenario.ready_when, ctx, scenario.ready_timeout_seconds)
+                print(
+                    f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}",
+                    flush=True,
+                )
+                if ready.ready:
+                    transcript = asyncio.run(investigate(scenario.report, context, model=args.model))
+            base_row = {
                 "scenario": scenario.id,
                 "trial": trial + 1,
                 "kind": scenario.kind,
                 "difficulty": scenario.difficulty,
+                "ready": asdict(ready),
+            }
+            if transcript is None:
+                row = {**base_row, "status": "injection_failed", "passed": None, "load": asdict(load.stats)}
+                rows.append(row)
+                _write(out_dir / f"{scenario.id}-{trial + 1}.json", row)
+                print("  INJECTION FAILED: left out of the score", flush=True)
+                apply_baseline(args.region)
+                continue
+            result = grade(scenario, transcript.diagnosis, transcript.tools_called)
+            row = {
+                **base_row,
+                "status": "graded",
                 "passed": result.passed,
                 **asdict(result),
                 "tokens_in": transcript.input_tokens,
@@ -132,9 +161,25 @@ def cmd_run(args: argparse.Namespace) -> None:
             )
             apply_baseline(args.region)
 
-    _write(out_dir / "summary.json", {"model": args.model, "rows": rows})
-    passed = sum(r["passed"] for r in rows)
-    print(f"\n{passed}/{len(rows)} passed. Results in {out_dir.relative_to(REPO_ROOT)}")
+    graded = [r for r in rows if r["status"] == "graded"]
+    failed_injections = [r["scenario"] for r in rows if r["status"] == "injection_failed"]
+    passed = sum(r["passed"] for r in graded)
+    _write(
+        out_dir / "summary.json",
+        {
+            "model": args.model,
+            "passed": passed,
+            "graded": len(graded),
+            "injection_failed": failed_injections,
+            "rows": rows,
+        },
+    )
+    excluded = (
+        f" ({len(failed_injections)} injection_failed, not scored: {', '.join(failed_injections)})"
+        if failed_injections
+        else ""
+    )
+    print(f"\n{passed}/{len(graded)} passed{excluded}. Results in {out_dir.relative_to(REPO_ROOT)}")
 
 
 def _write(path: Path, payload: object) -> None:
