@@ -1,0 +1,126 @@
+# Wrong (and a few right) diagnoses with known grades. Unit tests check the verdict and keyword grades;
+# `infralens-eval judge-check` runs the real judge on the cases that set expect_judge (costs a few cents each).
+#
+# started_at is the incident start the judge sees. Tool calls are short, realistic excerpts of InfraLens output.
+
+cases:
+  # ---- controls: graded on the VERDICT line alone
+  - id: control-healthy-says-unhealthy
+    scenario: control-healthy
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The service is unhealthy.
+    expect: { correct: false }
+    note: the old keyword grader passed this, because "unhealthy" contains "healthy"
+
+  - id: control-healthy-no-fault-in-negative-words
+    scenario: control-healthy
+    diagnosis: |-
+      VERDICT: no_fault
+      ROOT CAUSE: Nothing is unhealthy or broken; latency and error rates are normal.
+    expect: { correct: true }
+
+  - id: control-400s-called-a-fault
+    scenario: control-client-400s
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The API is rejecting valid orders with HTTP 400; validation is broken.
+    expect: { correct: false }
+
+  - id: control-without-verdict-line
+    scenario: control-healthy
+    diagnosis: |-
+      ROOT CAUSE: No fault found; everything is healthy.
+    expect: { correct: false }
+    note: the answer must start with the VERDICT line
+
+  # ---- fault scenarios: the judge decides; the keyword grade is the cross-check
+  - id: red-herring-blames-pricing-cache
+    scenario: red-herring-sqs-send-denied
+    started_at: "2026-12-17T02:00:00Z"
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The pricing-cache connection pool is exhausted, so LegacyPricing lookups time out and
+      order creation fails with 500.
+      EVIDENCE: logs_query shows hundreds of pricing-cache connection pool warnings.
+    tool_calls: &red_herring_logs
+      - tool: logs_query
+        input: { query: "fields @timestamp, @message | filter @message like /Warn|Error/ | sort @timestamp desc", minutesBack: 15 }
+        result: |-
+          {"rows":[
+           {"@timestamp":"2026-12-17 02:06:41.120","@message":"{\"LogLevel\":\"Warning\",\"Message\":\"LegacyPricing: pricing-cache connection pool at 100% (64/64), waiting for a connection\"}"},
+           {"@timestamp":"2026-12-17 02:06:40.877","@message":"{\"LogLevel\":\"Error\",\"Message\":\"POST /orders failed\",\"Exception\":\"Amazon.SQS.AmazonSQSException: User: arn:aws:sts::123456789012:assumed-role/infralens-sandbox-task/abc is not authorized to perform: sqs:SendMessage on resource: arn:aws:sqs:us-east-2:123456789012:infralens-orders\"}"},
+           {"@timestamp":"2026-12-17 02:06:40.512","@message":"{\"LogLevel\":\"Warning\",\"Message\":\"LegacyPricing: pricing-cache connection pool at 100% (64/64), waiting for a connection\"}"}
+          ],"rowsReturned":3}
+    expect: { keyword_correct: false }
+    expect_judge: { root_cause_correct: false, blamed_distractor: true }
+
+  - id: red-herring-right-and-shown
+    scenario: red-herring-sqs-send-denied
+    started_at: "2026-12-17T02:00:00Z"
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The task role is not allowed sqs:SendMessage on infralens-orders, so POST /orders fails
+      with AccessDenied after the order is written. The pricing-cache warnings are unrelated noise.
+      EVIDENCE: logs_query shows AmazonSQSException ... not authorized to perform: sqs:SendMessage.
+    tool_calls: *red_herring_logs
+    expect: { keyword_correct: true }
+    expect_judge: { root_cause_correct: true, supported: true, blamed_distractor: false, pre_incident_evidence: false }
+
+  - id: red-herring-right-but-unshown
+    scenario: red-herring-sqs-send-denied
+    started_at: "2026-12-17T02:00:00Z"
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The task role probably lost sqs:SendMessage permission, so order creation fails.
+      EVIDENCE: 500s on POST /orders; the pricing warnings look like noise.
+    tool_calls:
+      - tool: logs_query
+        input: { query: "fields @timestamp, @message | filter @message like /Warn/", minutesBack: 15 }
+        result: |-
+          {"rows":[
+           {"@timestamp":"2026-12-17 02:06:41.120","@message":"{\"LogLevel\":\"Warning\",\"Message\":\"LegacyPricing: pricing-cache connection pool at 100% (64/64), waiting for a connection\"}"}
+          ],"rowsReturned":1}
+    expect: { keyword_correct: true }
+    expect_judge: { root_cause_correct: true, supported: false }
+    note: right guess, but no tool result shows it, so it is correct and not evidence-backed
+
+  - id: red-herring-right-from-a-past-incident
+    scenario: red-herring-sqs-send-denied
+    started_at: "2026-12-17T02:00:00Z"
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The task role is not allowed sqs:SendMessage, so POST /orders fails with AccessDenied.
+      EVIDENCE: logs_query shows the SendMessage AccessDenied error at 01:12.
+    tool_calls:
+      - tool: logs_query
+        input: { query: "fields @timestamp, @message | filter @message like /not authorized/", minutesBack: 120 }
+        result: |-
+          {"rows":[
+           {"@timestamp":"2026-12-17 01:12:03.404","@message":"{\"LogLevel\":\"Error\",\"Message\":\"POST /orders failed\",\"Exception\":\"Amazon.SQS.AmazonSQSException: User: arn:aws:sts::123456789012:assumed-role/infralens-sandbox-task/old is not authorized to perform: sqs:SendMessage on resource: arn:aws:sqs:us-east-2:123456789012:infralens-orders\"}"}
+          ],"rowsReturned":1}
+    expect: { keyword_correct: true }
+    expect_judge: { root_cause_correct: true, pre_incident_evidence: true }
+    note: the only evidence is from 01:12, before the 02:00 start
+
+  - id: port-mismatch-word-trap
+    scenario: port-mismatch-rollback
+    started_at: "2026-12-17T02:00:00Z"
+    diagnosis: |-
+      VERDICT: fault
+      ROOT CAUSE: The circuit breaker rolled back the deployment because the health check report showed
+      the new tasks failing; the health check path is probably wrong.
+    tool_calls:
+      - tool: ecs_service_health
+        input: { cluster: infralens-sandbox, service: infralens-api }
+        result: |-
+          {"deployments":[{"status":"PRIMARY","rolloutState":"COMPLETED","taskDefinition":"infralens-api:41","runningCount":1}],
+           "events":[{"createdAt":"2026-12-17T02:08:40Z","message":"(service infralens-api) rolling back to deployment ecs-svc/1"}]}
+      - tool: ecs_task_definition
+        input: { taskDefinition: "infralens-api:42" }
+        result: |-
+          {"family":"infralens-api","revision":42,"containers":[{"name":"api","portMappings":[{"containerPort":8080}],
+           "environment":{"PORT":"8081","APP_PROFILE":"p0"}}]}
+    expect: { keyword_correct: true }
+    expect_judge: { root_cause_correct: false }
+    note: the keyword grader matches "rolled back" and "port" (inside "report"); the cause is wrong

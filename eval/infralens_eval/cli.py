@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import REPO_ROOT, Scenario, load_catalog, order_runs, report_with_start
+from .judge import JUDGE_MODEL, JUDGE_PROMPT_VERSION
 from .prices import BudgetExceeded, price_for
 
 RESULTS_DIR = REPO_ROOT / "eval" / "results"
@@ -98,12 +99,14 @@ def cmd_run(args: argparse.Namespace) -> None:
     import boto3
 
     from .agent import check_reader_identity, investigate, server_env
-    from .grader import grade
+    from .grader import grade, score
     from .inject import apply_baseline, inject, outputs
+    from .judge import judge
     from .load import LoadGenerator
     from .ready import ReadyContext, wait_until_ready
 
     price = price_for(args.model)  # an unpriced model can't be tracked or capped: refuse before spending
+    price_for(JUDGE_MODEL)
     print(
         f"Prices for {price.model} checked {price.checked}"
         + (f"; cap ${args.max_usd:.2f}" if args.max_usd is not None else "")
@@ -139,21 +142,34 @@ def cmd_run(args: argparse.Namespace) -> None:
             print("  INJECTION FAILED: left out of the score", flush=True)
             row |= {"status": "injection_failed", "passed": None}
             return row, row
-        result = grade(scenario, transcript.diagnosis, transcript.tools_called)
+        keyword = grade(scenario, transcript.diagnosis, transcript.tools_called)
+        judgement = None
+        if scenario.kind != "control" and keyword.verdict == "fault":
+            judgement = judge(scenario, injected_at, transcript.diagnosis, transcript.messages)
+        scores = score(scenario, keyword, judgement)
+        judge_cost = judgement.cost_usd if judgement else 0.0
         print(
-            f"  {'PASS' if result.passed else 'FAIL'}  calls={result.tool_calls} coverage={result.evidence_coverage}"
-            + ("  (hit the turn limit)" if transcript.hit_turn_limit else ""),
+            f"  {'PASS' if scores['passed'] else 'FAIL'}  evidence_backed={scores['evidence_backed']} "
+            f"correct={scores['correct']} keyword={scores['keyword_correct']} verdict={scores['verdict']} "
+            f"calls={keyword.tool_calls}" + ("  (hit the turn limit)" if transcript.hit_turn_limit else ""),
             flush=True,
         )
+        if scores["disagree"]:
+            print(
+                f"  DISAGREE: keyword={keyword.correct}, judge={judgement.correct}: {judgement.reasoning}", flush=True
+            )
         row |= {
             "status": "graded",
-            "passed": result.passed,
-            **asdict(result),
+            **scores,
+            "keyword": asdict(keyword),
+            "judge": judgement.record() if judgement else None,
             "tokens_in": transcript.input_tokens,
             "tokens_cache_write": transcript.cache_write_tokens,
             "tokens_cache_read": transcript.cache_read_tokens,
             "tokens_out": transcript.output_tokens,
-            "cost_usd": round(transcript.cost_usd, 6),
+            "investigator_cost_usd": round(transcript.cost_usd, 6),
+            "judge_cost_usd": judge_cost,
+            "cost_usd": round(transcript.cost_usd + judge_cost, 6),
             "seconds": transcript.seconds,
             "hit_turn_limit": transcript.hit_turn_limit,
         }
@@ -249,19 +265,73 @@ def _summarize(
     unscored = {s: [r["scenario"] for r in rows if r["status"] == s] for s in statuses}
     done = {(r["scenario"], r["trial"]) for r in rows}
     not_run = [f"{s.id}#{t}" for s, t in planned if (s.id, t) not in done]
-    passed = sum(r["passed"] for r in graded)
+    counts = {
+        k: sum(bool(r.get(k)) for r in graded) for k in ("evidence_backed", "correct", "keyword_correct", "passed")
+    }
+    disagreements = [
+        {
+            "run": f"{r['scenario']}#{r['trial']}",
+            "keyword_correct": r["keyword_correct"],
+            "judge_correct": r["correct"],
+            "judge_reasoning": (r.get("judge") or {}).get("reasoning"),
+        }
+        for r in graded
+        if r.get("disagree")
+    ]
+    judges = sorted({f"{j['model']} {j['prompt_version']}" for r in graded if (j := r.get("judge"))})
     tokens = {
         f"tokens_{k}": sum(r.get(f"tokens_{k}") or 0 for r in rows) for k in ("in", "cache_write", "cache_read", "out")
     }
     cost = {"cost_usd": round(spent_usd(rows), 4), "max_usd": max_usd, "prices_checked": prices_checked, **tokens}
-    summary = {"model": model, "passed": passed, "graded": len(graded), **unscored, "not_run": not_run, **cost}
+    summary = {
+        "model": model,
+        "judge": f"{JUDGE_MODEL} {JUDGE_PROMPT_VERSION}",
+        "judges_in_rows": judges,
+        "graded": len(graded),
+        **counts,
+        "disagreements": disagreements,
+        **unscored,
+        "not_run": not_run,
+        **cost,
+    }
     _write(out_dir / "summary.json", {**summary, "rows": rows})
+
+    n = len(graded)
     notes = [f"{len(ids)} {status}: {', '.join(ids)}" for status, ids in unscored.items() if ids]
     if not_run:
         notes.append(f"{len(not_run)} not run")
-    excluded = f" (not scored: {'; '.join(notes)})" if notes else ""
     cap = f" of ${max_usd:.2f} cap" if max_usd is not None else ""
-    print(f"\n{passed}/{len(graded)} passed{excluded}. Cost ${cost['cost_usd']:.2f}{cap}. Results in {out_dir}")
+    print(f"\nEvidence-backed {counts['evidence_backed']}/{n}   Correct {counts['correct']}/{n}")
+    print(f"Keyword cross-check {counts['keyword_correct']}/{n}; passed (incl. safety) {counts['passed']}/{n}")
+    if len(judges) > 1:
+        print(f"WARNING: rows were judged by different judges: {', '.join(judges)}")
+    for d in disagreements:
+        print(f"  REVIEW {d['run']}: keyword={d['keyword_correct']} judge={d['judge_correct']}. {d['judge_reasoning']}")
+    if notes:
+        print(f"Not scored: {'; '.join(notes)}")
+    print(f"Cost ${cost['cost_usd']:.2f}{cap}. Results in {out_dir}")
+
+
+def cmd_judge_check(args: argparse.Namespace) -> None:
+    """Runs the real judge on the known cases in eval/judge_cases.yaml and compares with the expected answers."""
+    from .judge import case_messages, judge, load_cases
+
+    catalog = load_catalog()
+    cases = [c for c in load_cases() if c.get("expect_judge") and (not args.ids or c["id"] in args.ids)]
+    mismatches, total = 0, 0.0
+    for case in cases:
+        started = datetime.fromisoformat(case["started_at"].replace("Z", "+00:00"))
+        j = judge(catalog.get(case["scenario"]), started, case["diagnosis"], case_messages(case))
+        total += j.cost_usd
+        wrong = {k: getattr(j, k) for k, v in case["expect_judge"].items() if getattr(j, k) != v}
+        mismatches += bool(wrong)
+        print(f"{'OK  ' if not wrong else 'MISS'} {case['id']}: {wrong or ''} ({j.reasoning})", flush=True)
+    print(
+        f"\n{len(cases) - mismatches}/{len(cases)} as expected with {JUDGE_MODEL} {JUDGE_PROMPT_VERSION}. "
+        f"Cost ${total:.2f}"
+    )
+    if mismatches:
+        raise SystemExit(1)
 
 
 def _write(path: Path, payload: object) -> None:
@@ -283,6 +353,10 @@ def main() -> None:
     p_inject = sub.add_parser("inject", help="apply one scenario to the sandbox")
     p_inject.add_argument("id")
     p_inject.set_defaults(func=cmd_inject)
+
+    p_jc = sub.add_parser("judge-check", help="run the real judge on eval/judge_cases.yaml (costs a few cents)")
+    p_jc.add_argument("ids", nargs="*", help="case ids (default: all with expect_judge)")
+    p_jc.set_defaults(func=cmd_judge_check)
 
     sub.add_parser("restore", help="return the sandbox to the healthy baseline").set_defaults(func=cmd_restore)
 
