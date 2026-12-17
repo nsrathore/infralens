@@ -208,3 +208,15 @@ def test_max_usd_stops_before_the_next_run_and_on_a_mid_run_stop(runs, tmp_path)
     run_all(runs, tmp_path / "b", over, lambda: restores.append(1), rows, max_usd=0.40)
     assert [(r["scenario"], r["status"], r["cost_usd"]) for r in rows] == [("oom-kill", "budget_stopped", 0.41)]
     assert restores == [1] and (tmp_path / "b" / "oom-kill-1.error.json").exists()
+
+
+def test_rows_carry_the_server_and_resume_refuses_another_servers_folder(runs, tmp_path, monkeypatch):
+    from infralens_eval import cli
+
+    rows = []
+    run_all(runs[:1], tmp_path, _graded, lambda: None, rows, None, "aws")
+    assert rows[0]["server"] == "aws"
+    assert json.loads((tmp_path / "oom-kill-1.json").read_text())["server"] == "aws"
+    assert cli._resume_dir(str(tmp_path), "aws") == tmp_path.resolve()
+    with pytest.raises(SystemExit, match="holds results from aws, not infralens"):
+        cli._resume_dir(str(tmp_path), "infralens")

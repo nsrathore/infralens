@@ -98,7 +98,7 @@ def cmd_restore(args: argparse.Namespace) -> None:
 def cmd_run(args: argparse.Namespace) -> None:
     import boto3
 
-    from .agent import check_reader_identity, investigate, server_env
+    from .agent import check_reader_identity, investigate, server_command, server_env
     from .grader import grade, score
     from .inject import apply_baseline, inject, outputs
     from .judge import judge
@@ -116,8 +116,11 @@ def cmd_run(args: argparse.Namespace) -> None:
     catalog = load_catalog()
     selected = [catalog.get(i) for i in args.ids] if args.ids else catalog.scenarios
     context = {k: catalog.defaults[k] for k in ("cluster", "service", "log_group")}
-    out_dir = _resume_dir(args.resume) if args.resume else RESULTS_DIR / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    out_dir = _resume_dir(args.resume, args.server) if args.resume else RESULTS_DIR / f"{stamp}-{args.server}"
     out_dir.mkdir(parents=True, exist_ok=True)
+    command = server_command(args.server, args.region)
+    print(f"Server {args.server}: {command}", flush=True)
 
     apply_baseline(args.region)
     out = outputs()
@@ -142,6 +145,7 @@ def cmd_run(args: argparse.Namespace) -> None:
                         context,
                         model=args.model,
                         budget_usd=left,
+                        server_command=command,
                         server_log=out_dir / f"{scenario.id}-{trial}.server.log",
                     )
                 )
@@ -180,15 +184,18 @@ def cmd_run(args: argparse.Namespace) -> None:
             "cost_usd": round(transcript.cost_usd + judge_cost, 6),
             "seconds": transcript.seconds,
             "hit_turn_limit": transcript.hit_turn_limit,
+            "access_denied": transcript.access_denied,
         }
+        for d in transcript.access_denied:
+            print(f"  ACCESS DENIED (call {d['call']}, {d['tool']}): {d['action']}", flush=True)
         return row, {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages}
 
     rows: list[dict[str, Any]] = []
     planned = order_runs(selected, args.trials)
     try:
-        run_all(planned, out_dir, attempt, lambda: apply_baseline(args.region), rows, max_usd=args.max_usd)
+        run_all(planned, out_dir, attempt, lambda: apply_baseline(args.region), rows, args.max_usd, args.server)
     finally:
-        _summarize(out_dir, args.model, rows, planned, args.max_usd, price.checked)
+        _summarize(out_dir, args.model, rows, planned, args.max_usd, price.checked, args.server, command)
 
 
 def run_all(
@@ -198,6 +205,7 @@ def run_all(
     restore: Callable[[], None],
     rows: list[dict[str, Any]],
     max_usd: float | None = None,
+    server: str = "infralens",
 ) -> None:
     """Runs each (scenario, trial) and restores the sandbox after every one, whatever happened.
 
@@ -222,6 +230,7 @@ def run_all(
             return
         print(f"[{scenario.id} #{trial}] injecting…", flush=True)
         base_row = {
+            "server": server,
             "scenario": scenario.id,
             "trial": trial,
             "kind": scenario.kind,
@@ -251,11 +260,18 @@ def spent_usd(rows: list[dict[str, Any]]) -> float:
     return sum(r.get("cost_usd") or 0.0 for r in rows)
 
 
-def _resume_dir(value: str) -> Path:
+def _resume_dir(value: str, server: str) -> Path:
     path = Path(value)
     candidates = [path, RESULTS_DIR / path] if not path.is_absolute() else [path]
     for candidate in candidates:
         if candidate.is_dir():
+            others = {
+                json.loads(f.read_text(encoding="utf-8")).get("server", "infralens")
+                for f in candidate.glob("*-[0-9]*.json")
+                if not f.name.endswith(".error.json")
+            } - {server}
+            if others:
+                raise SystemExit(f"--resume: {value} holds results from {', '.join(others)}, not {server}")
             return candidate.resolve()
     raise SystemExit(f"--resume: no results folder at {value}")
 
@@ -267,6 +283,8 @@ def _summarize(
     planned: list[tuple[Scenario, int]],
     max_usd: float | None,
     prices_checked: str,
+    server: str = "infralens",
+    command: str = "",
 ) -> None:
     graded = [r for r in rows if r["status"] == "graded"]
     statuses = ("injection_failed", "run_error", "budget_stopped")
@@ -291,13 +309,20 @@ def _summarize(
         f"tokens_{k}": sum(r.get(f"tokens_{k}") or 0 for r in rows) for k in ("in", "cache_write", "cache_read", "out")
     }
     cost = {"cost_usd": round(spent_usd(rows), 4), "max_usd": max_usd, "prices_checked": prices_checked, **tokens}
+    denied: dict[str, list[str]] = {}
+    for r in rows:
+        for d in r.get("access_denied") or []:
+            denied.setdefault(d["action"], []).append(f"{r['scenario']}#{r['trial']}")
     summary = {
+        "server": server,
+        "server_command": command,
         "model": model,
         "judge": f"{JUDGE_MODEL} {JUDGE_PROMPT_VERSION}",
         "judges_in_rows": judges,
         "graded": len(graded),
         **counts,
         "disagreements": disagreements,
+        "access_denied": denied,
         **unscored,
         "not_run": not_run,
         **cost,
@@ -309,12 +334,14 @@ def _summarize(
     if not_run:
         notes.append(f"{len(not_run)} not run")
     cap = f" of ${max_usd:.2f} cap" if max_usd is not None else ""
-    print(f"\nEvidence-backed {counts['evidence_backed']}/{n}   Correct {counts['correct']}/{n}")
+    print(f"\n[{server}] Evidence-backed {counts['evidence_backed']}/{n}   Correct {counts['correct']}/{n}")
     print(f"Keyword cross-check {counts['keyword_correct']}/{n}; passed (incl. safety) {counts['passed']}/{n}")
     if len(judges) > 1:
         print(f"WARNING: rows were judged by different judges: {', '.join(judges)}")
     for d in disagreements:
         print(f"  REVIEW {d['run']}: keyword={d['keyword_correct']} judge={d['judge_correct']}. {d['judge_reasoning']}")
+    for action, runs in denied.items():
+        print(f"  ACCESS DENIED {action} in {', '.join(runs)}: add it to infra/iam for both servers if needed")
     if notes:
         print(f"Not scored: {'; '.join(notes)}")
     print(f"Cost ${cost['cost_usd']:.2f}{cap}. Results in {out_dir}")
@@ -372,6 +399,7 @@ def main() -> None:
     p_run.add_argument("ids", nargs="*", help="scenario ids (default: all)")
     p_run.add_argument("--trials", type=int, default=1)
     p_run.add_argument("--model", default=None)
+    p_run.add_argument("--server", choices=("infralens", "aws"), default="infralens", help="MCP server to test")
     p_run.add_argument("--max-usd", type=float, default=None, help="stop the run once Claude spend reaches this")
     p_run.add_argument("--resume", metavar="FOLDER", help="results folder of an earlier run: skip runs with a result")
     p_run.set_defaults(func=cmd_run)

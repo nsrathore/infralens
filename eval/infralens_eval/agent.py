@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import sys
 import time
@@ -20,11 +21,35 @@ from .prices import BudgetExceeded, Price, price_for
 
 DEFAULT_MODEL = os.environ.get("INFRALENS_MODEL", "claude-sonnet-5-5")
 DEFAULT_SERVER = os.environ.get(
-    "INFRALENS_SERVER",
+    "INFRALENS_SERVER",  # InfraLens only: CI points it at its own build
     f"dotnet {REPO_ROOT}/src/InfraLens.Server/bin/Release/net10.0/infralens.dll",
 )
+# AWS's MCP server, through its SigV4 proxy. The endpoint is in us-east-1; the AWS_REGION metadata points its
+# calls at the sandbox. No --read-only: it hides run_script (readOnlyHint false), the only tool that calls
+# AWS, and the infralens-reader role already blocks writes. Telemetry off: no data to AWS beyond the calls.
+AWS_PROXY_VERSION = "2.0.1"  # latest on PyPI, checked 2026-12-17
+AWS_MCP_ENDPOINT = "https://aws-mcp.us-east-1.api.aws/mcp"
+
+
+def server_command(name: str, region: str = "us-east-2") -> str:
+    """The command that starts the named MCP server. Same role, model, prompt and limits for both."""
+    if name == "infralens":
+        return DEFAULT_SERVER
+    if name == "aws":
+        return (
+            f"uvx mcp-proxy-for-aws=={AWS_PROXY_VERSION} {AWS_MCP_ENDPOINT} "
+            f"--metadata AWS_REGION={region} --disable-telemetry"
+        )
+    raise ValueError(f"unknown server {name!r}; use infralens or aws")
+
+
+SERVERS = ("infralens", "aws")
 MAX_TURNS = 25
 READER_ROLE = "infralens-reader"
+# A denial of the server's own role. The AWS message names the role and the action; InfraLens passes it on as
+# "AWS <code> (<status>): <message>". Denials quoted from the app's logs (other roles) don't match.
+_DENIED_ACTION = re.compile(rf"assumed-role/{READER_ROLE}/\S+ is not authorized to perform:? ([\w-]+:[\w*-]+)")
+_DENIED_CODE = re.compile(r"\bAWS (AccessDenied\w*|UnauthorizedOperation|UnauthorizedAccess\w*)\b")
 _STATIC_CREDENTIALS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
 # Credentials for the harness's own Claude calls. No MCP server needs them, and from 2.9 one server is
 # third-party code.
@@ -110,6 +135,7 @@ class Transcript:
     seconds: float = 0.0
     stop_reason: str | None = None
     hit_turn_limit: bool = False
+    access_denied: list[dict[str, Any]] = field(default_factory=list)  # every denial of the server's role
     messages: list[dict[str, Any]] = field(default_factory=list)
     price: Price | None = field(default=None, repr=False)
     budget_usd: float | None = None  # stop with BudgetExceeded once cost_usd reaches this
@@ -183,6 +209,10 @@ async def _investigate(
                 result = await session.call_tool(use.name, use.input)
                 text, is_error = _result_text(result)
                 results.append({"type": "tool_result", "tool_use_id": use.id, "content": text, "is_error": is_error})
+                call = len(transcript.tools_called)
+                transcript.access_denied += [
+                    {"call": call, "tool": use.name, "action": a} for a in denied_actions(text)
+                ]
             messages.append({"role": "user", "content": results})
         else:
             await final_answer(client, transcript, model=model, system=system, tools=tools, messages=messages)
@@ -225,3 +255,11 @@ async def final_answer(client: Any, transcript: Transcript, **request: Any) -> N
     request["messages"][-1]["content"].append({"type": "text", "text": FINAL_ANSWER_PROMPT})
     response = await _ask(client, transcript, tool_choice={"type": "none"}, **request)
     transcript.diagnosis = "\n".join(b.text for b in response.content if b.type == "text")
+
+
+def denied_actions(text: str) -> list[str]:
+    """The actions the server's role was denied, as named in one tool result; each once."""
+    actions = list(dict.fromkeys(_DENIED_ACTION.findall(text)))
+    if not actions:  # an error that names only the code (InfraLens's autoscaling read)
+        actions = [f"unknown ({code})" for code in dict.fromkeys(_DENIED_CODE.findall(text))]
+    return actions
