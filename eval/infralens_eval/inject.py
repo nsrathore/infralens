@@ -55,7 +55,7 @@ def render_tfvars(tfvars: dict[str, Any], account_id: str, region: str) -> dict[
     return rendered
 
 
-RESTORE_TIMEOUT_SECONDS = 600
+RESTORE_TIMEOUT_SECONDS = 900  # alarms can take 6-7 minutes to clear after a noisy incident
 POLL_SECONDS = 10
 PURGE_IN_PROGRESS = {"AWS.SimpleQueueService.PurgeQueueInProgress", "PurgeQueueInProgress"}
 

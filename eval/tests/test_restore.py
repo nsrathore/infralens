@@ -141,12 +141,12 @@ def test_purge_cooldown_is_waited_out(clock):
         ({"cw": Cw({"dlq": "ALARM"})}, "targets healthy and alarms OK", "'dlq': 'ALARM'"),
     ],
 )
-def test_gives_up_after_ten_minutes_naming_the_failed_check(clock, kwargs, failed, detail):
+def test_gives_up_after_fifteen_minutes_naming_the_failed_check(clock, kwargs, failed, detail):
     with pytest.raises(RestoreError) as err:
         run(clock, **kwargs)
-    assert f"after 10 minutes: {failed} failed" in str(err.value)
+    assert f"after 15 minutes: {failed} failed" in str(err.value)
     assert detail in str(err.value)
-    assert 600 <= clock.now < 600 + inject.POLL_SECONDS + 1
+    assert 900 <= clock.now < 900 + inject.POLL_SECONDS + 1
 
 
 def test_missing_alarm_is_not_ok(clock):
