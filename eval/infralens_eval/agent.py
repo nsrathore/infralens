@@ -14,6 +14,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from .catalog import REPO_ROOT
+from .prices import BudgetExceeded, Price, price_for
 
 DEFAULT_MODEL = os.environ.get("INFRALENS_MODEL", "claude-sonnet-5-5")
 DEFAULT_SERVER = os.environ.get(
@@ -97,12 +98,17 @@ class Transcript:
     diagnosis: str
     tools_called: list[str] = field(default_factory=list)
     turns: int = 0
-    input_tokens: int = 0
+    input_tokens: int = 0  # uncached input only
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: float = 0.0
     seconds: float = 0.0
     stop_reason: str | None = None
     hit_turn_limit: bool = False
     messages: list[dict[str, Any]] = field(default_factory=list)
+    price: Price | None = field(default=None, repr=False)
+    budget_usd: float | None = None  # stop with BudgetExceeded once cost_usd reaches this
 
 
 def _tool_schema(tool: Any) -> dict[str, Any]:
@@ -122,6 +128,7 @@ async def investigate(
     context: dict[str, str],
     model: str = DEFAULT_MODEL,
     server_command: str = DEFAULT_SERVER,
+    budget_usd: float | None = None,
 ) -> Transcript:
     """Runs one investigation. The caller checks the server identity first (cmd_run does, once per run)."""
     command, *args = shlex.split(server_command)
@@ -134,10 +141,12 @@ async def investigate(
         await session.initialize()
         tools = [_tool_schema(t) for t in (await session.list_tools()).tools]
 
-        transcript = Transcript(diagnosis="")
+        transcript = Transcript(diagnosis="", price=price_for(model), budget_usd=budget_usd)
         messages: list[dict[str, Any]] = [{"role": "user", "content": f"Incident report: {report}"}]
 
-        system = SYSTEM_PROMPT.format(**context)
+        # Cache breakpoint at the end of the static prefix (tools render first, then system), so tools and
+        # system prompt are read from cache on every turn; _ask() adds automatic caching for the conversation.
+        system = [{"type": "text", "text": SYSTEM_PROMPT.format(**context), "cache_control": {"type": "ephemeral"}}]
         for _ in range(MAX_TURNS):
             response = await _ask(client, transcript, model=model, system=system, tools=tools, messages=messages)
             tool_uses = [b for b in response.content if b.type == "tool_use"]
@@ -162,12 +171,24 @@ async def investigate(
 
 async def _ask(client: Any, transcript: Transcript, **request: Any) -> Any:
     """One messages.create call, recorded in the transcript and appended to the history."""
-    response = await client.messages.create(max_tokens=4096, **request)
+    response = await client.messages.create(max_tokens=4096, cache_control={"type": "ephemeral"}, **request)
+    usage = response.usage
     transcript.turns += 1
-    transcript.input_tokens += response.usage.input_tokens
-    transcript.output_tokens += response.usage.output_tokens
+    transcript.input_tokens += usage.input_tokens
+    transcript.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", None) or 0
+    transcript.cache_read_tokens += getattr(usage, "cache_read_input_tokens", None) or 0
+    transcript.output_tokens += usage.output_tokens
     transcript.stop_reason = response.stop_reason
     request["messages"].append({"role": "assistant", "content": [b.model_dump() for b in response.content]})
+    if transcript.price:
+        transcript.cost_usd = transcript.price.cost(
+            input_tokens=transcript.input_tokens,
+            cache_write_tokens=transcript.cache_write_tokens,
+            cache_read_tokens=transcript.cache_read_tokens,
+            output_tokens=transcript.output_tokens,
+        )
+    if transcript.budget_usd is not None and transcript.cost_usd >= transcript.budget_usd:
+        raise BudgetExceeded(transcript.cost_usd, transcript.budget_usd, transcript)
     return response
 
 

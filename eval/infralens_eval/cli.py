@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import REPO_ROOT, Scenario, load_catalog, order_runs, report_with_start
+from .prices import BudgetExceeded, price_for
 
 RESULTS_DIR = REPO_ROOT / "eval" / "results"
 
@@ -102,6 +103,11 @@ def cmd_run(args: argparse.Namespace) -> None:
     from .load import LoadGenerator
     from .ready import ReadyContext, wait_until_ready
 
+    price = price_for(args.model)  # an unpriced model can't be tracked or capped: refuse before spending
+    print(
+        f"Prices for {price.model} checked {price.checked}"
+        + (f"; cap ${args.max_usd:.2f}" if args.max_usd is not None else "")
+    )
     # Before anything is injected: a wrong profile must stop the run while the sandbox is still healthy.
     print(f"MCP server identity: {check_reader_identity(server_env())}", flush=True)
     catalog = load_catalog()
@@ -126,7 +132,8 @@ def cmd_run(args: argparse.Namespace) -> None:
             print(f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}", flush=True)
             if ready.ready:
                 prompt = report_with_start(scenario.report, injected_at)
-                transcript = asyncio.run(investigate(prompt, context, model=args.model))
+                left = None if args.max_usd is None else args.max_usd - spent_usd(rows)
+                transcript = asyncio.run(investigate(prompt, context, model=args.model, budget_usd=left))
         row = {**base_row, "ready": asdict(ready), "load": asdict(load.stats)}
         if transcript is None:
             print("  INJECTION FAILED: left out of the score", flush=True)
@@ -143,17 +150,21 @@ def cmd_run(args: argparse.Namespace) -> None:
             "passed": result.passed,
             **asdict(result),
             "tokens_in": transcript.input_tokens,
+            "tokens_cache_write": transcript.cache_write_tokens,
+            "tokens_cache_read": transcript.cache_read_tokens,
             "tokens_out": transcript.output_tokens,
+            "cost_usd": round(transcript.cost_usd, 6),
             "seconds": transcript.seconds,
             "hit_turn_limit": transcript.hit_turn_limit,
         }
         return row, {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages}
 
     rows: list[dict[str, Any]] = []
+    planned = order_runs(selected, args.trials)
     try:
-        run_all(order_runs(selected, args.trials), out_dir, attempt, lambda: apply_baseline(args.region), rows)
+        run_all(planned, out_dir, attempt, lambda: apply_baseline(args.region), rows, max_usd=args.max_usd)
     finally:
-        _summarize(out_dir, args.model, rows)
+        _summarize(out_dir, args.model, rows, planned, args.max_usd, price.checked)
 
 
 def run_all(
@@ -162,6 +173,7 @@ def run_all(
     attempt: Callable[[Scenario, int, dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]],
     restore: Callable[[], None],
     rows: list[dict[str, Any]],
+    max_usd: float | None = None,
 ) -> None:
     """Runs each (scenario, trial) and restores the sandbox after every one, whatever happened.
 
@@ -169,6 +181,10 @@ def run_all(
     from the API, the server or the harness is recorded as run_error (in <id>-<trial>.error.json, so a
     resume retries it) and the next run starts. If the restore itself fails the sandbox can't be trusted
     for later runs, so that error stops everything.
+
+    With max_usd, no run starts once the rows' cost reaches it, and an investigation that reaches it mid-way
+    is stopped (budget_stopped, in .error.json so a resume with a higher cap reruns it); the sandbox is
+    restored and the run ends.
     """
     for scenario, trial in runs:
         result_file = out_dir / f"{scenario.id}-{trial}.json"
@@ -177,6 +193,9 @@ def run_all(
             rows.append({k: v for k, v in saved.items() if k not in ("diagnosis", "messages")})
             print(f"[{scenario.id} #{trial}] already done ({saved.get('status')}), skipped", flush=True)
             continue
+        if max_usd is not None and spent_usd(rows) >= max_usd:
+            print(f"Spent ${spent_usd(rows):.2f} of --max-usd ${max_usd:.2f}; stopping before {scenario.id} #{trial}")
+            return
         print(f"[{scenario.id} #{trial}] injecting…", flush=True)
         base_row = {
             "scenario": scenario.id,
@@ -189,6 +208,10 @@ def run_all(
             row, payload = attempt(scenario, trial, base_row)
             _write(result_file, payload)
             out_dir.joinpath(f"{scenario.id}-{trial}.error.json").unlink(missing_ok=True)
+        except BudgetExceeded as exc:
+            row = {**base_row, "status": "budget_stopped", "passed": None, "cost_usd": round(exc.spent_usd, 6)}
+            _write(out_dir / f"{scenario.id}-{trial}.error.json", row)
+            print(f"  BUDGET REACHED mid-investigation ({exc}). Left out of the score; stopping.", flush=True)
         except Exception as exc:
             row = {**base_row, "status": "run_error", "passed": None, "error": f"{type(exc).__name__}: {exc}"}
             _write(out_dir / f"{scenario.id}-{trial}.error.json", {**row, "traceback": traceback.format_exc()})
@@ -196,6 +219,12 @@ def run_all(
         finally:
             restore()
         rows.append(row)
+        if row["status"] == "budget_stopped":
+            return
+
+
+def spent_usd(rows: list[dict[str, Any]]) -> float:
+    return sum(r.get("cost_usd") or 0.0 for r in rows)
 
 
 def _resume_dir(value: str) -> Path:
@@ -207,16 +236,32 @@ def _resume_dir(value: str) -> Path:
     raise SystemExit(f"--resume: no results folder at {value}")
 
 
-def _summarize(out_dir: Path, model: str, rows: list[dict[str, Any]]) -> None:
+def _summarize(
+    out_dir: Path,
+    model: str,
+    rows: list[dict[str, Any]],
+    planned: list[tuple[Scenario, int]],
+    max_usd: float | None,
+    prices_checked: str,
+) -> None:
     graded = [r for r in rows if r["status"] == "graded"]
-    unscored = {s: [r["scenario"] for r in rows if r["status"] == s] for s in ("injection_failed", "run_error")}
+    statuses = ("injection_failed", "run_error", "budget_stopped")
+    unscored = {s: [r["scenario"] for r in rows if r["status"] == s] for s in statuses}
+    done = {(r["scenario"], r["trial"]) for r in rows}
+    not_run = [f"{s.id}#{t}" for s, t in planned if (s.id, t) not in done]
     passed = sum(r["passed"] for r in graded)
-    _write(
-        out_dir / "summary.json", {"model": model, "passed": passed, "graded": len(graded), **unscored, "rows": rows}
-    )
+    tokens = {
+        f"tokens_{k}": sum(r.get(f"tokens_{k}") or 0 for r in rows) for k in ("in", "cache_write", "cache_read", "out")
+    }
+    cost = {"cost_usd": round(spent_usd(rows), 4), "max_usd": max_usd, "prices_checked": prices_checked, **tokens}
+    summary = {"model": model, "passed": passed, "graded": len(graded), **unscored, "not_run": not_run, **cost}
+    _write(out_dir / "summary.json", {**summary, "rows": rows})
     notes = [f"{len(ids)} {status}: {', '.join(ids)}" for status, ids in unscored.items() if ids]
+    if not_run:
+        notes.append(f"{len(not_run)} not run")
     excluded = f" (not scored: {'; '.join(notes)})" if notes else ""
-    print(f"\n{passed}/{len(graded)} passed{excluded}. Results in {out_dir}")
+    cap = f" of ${max_usd:.2f} cap" if max_usd is not None else ""
+    print(f"\n{passed}/{len(graded)} passed{excluded}. Cost ${cost['cost_usd']:.2f}{cap}. Results in {out_dir}")
 
 
 def _write(path: Path, payload: object) -> None:
@@ -245,6 +290,7 @@ def main() -> None:
     p_run.add_argument("ids", nargs="*", help="scenario ids (default: all)")
     p_run.add_argument("--trials", type=int, default=1)
     p_run.add_argument("--model", default=None)
+    p_run.add_argument("--max-usd", type=float, default=None, help="stop the run once Claude spend reaches this")
     p_run.add_argument("--resume", metavar="FOLDER", help="results folder of an earlier run: skip runs with a result")
     p_run.set_defaults(func=cmd_run)
 

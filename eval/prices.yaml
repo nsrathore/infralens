@@ -1,0 +1,9 @@
+# USD per million tokens, for the investigator's Claude calls. Used for cost records and --max-usd.
+# checked: the day these numbers were compared with the source. Recheck before relying on a cap;
+# a model missing here is refused, never priced at zero.
+checked: "2026-12-16"
+source: Claude API model list and prompt-caching pricing (claude-api reference, model list cached 2026-11-03)
+models:
+  # cache_write_5m: 5-minute cache writes, 1.25x input. cache_read: cache hits.
+  claude-sonnet-5-5: { input: 2.00, cache_write_5m: 2.50, cache_read: 0.10, output: 10.00 }
+  claude-opus-5-5: { input: 4.00, cache_write_5m: 5.00, cache_read: 0.20, output: 20.00 }
