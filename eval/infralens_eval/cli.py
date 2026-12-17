@@ -5,11 +5,14 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import traceback
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from .catalog import REPO_ROOT, load_catalog, order_runs, report_with_start
+from .catalog import REPO_ROOT, Scenario, load_catalog, order_runs, report_with_start
 
 RESULTS_DIR = REPO_ROOT / "eval" / "results"
 
@@ -93,96 +96,127 @@ def cmd_restore(args: argparse.Namespace) -> None:
 def cmd_run(args: argparse.Namespace) -> None:
     import boto3
 
-    from .agent import investigate
+    from .agent import check_reader_identity, investigate, server_env
     from .grader import grade
     from .inject import apply_baseline, inject, outputs
     from .load import LoadGenerator
     from .ready import ReadyContext, wait_until_ready
 
+    # Before anything is injected: a wrong profile must stop the run while the sandbox is still healthy.
+    print(f"MCP server identity: {check_reader_identity(server_env())}", flush=True)
     catalog = load_catalog()
     selected = [catalog.get(i) for i in args.ids] if args.ids else catalog.scenarios
     context = {k: catalog.defaults[k] for k in ("cluster", "service", "log_group")}
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    out_dir = RESULTS_DIR / stamp
+    out_dir = _resume_dir(args.resume) if args.resume else RESULTS_DIR / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     apply_baseline(args.region)
     out = outputs()
     base_url = out["alb_url"]
     clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
-    rows = []
-    for scenario, trial in order_runs(selected, args.trials):
-        print(f"[{scenario.id} #{trial}] injecting…", flush=True)
+
+    def attempt(scenario: Scenario, trial: int, base_row: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         injected_at = datetime.now(UTC)
+        base_row["injected_at"] = injected_at.isoformat()
         inject(scenario, args.region)
         transcript = None
         with LoadGenerator(base_url, scenario.load) as load:
             ctx = ReadyContext(clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}))
             ready = wait_until_ready(scenario.ready_when, ctx, scenario.ready_timeout_seconds)
-            print(
-                f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}",
-                flush=True,
-            )
+            print(f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}", flush=True)
             if ready.ready:
                 prompt = report_with_start(scenario.report, injected_at)
                 transcript = asyncio.run(investigate(prompt, context, model=args.model))
-        base_row = {
-            "scenario": scenario.id,
-            "trial": trial,
-            "kind": scenario.kind,
-            "difficulty": scenario.difficulty,
-            "category": scenario.category,
-            "injected_at": injected_at.isoformat(),
-            "ready": asdict(ready),
-        }
+        row = {**base_row, "ready": asdict(ready), "load": asdict(load.stats)}
         if transcript is None:
-            row = {**base_row, "status": "injection_failed", "passed": None, "load": asdict(load.stats)}
-            rows.append(row)
-            _write(out_dir / f"{scenario.id}-{trial}.json", row)
             print("  INJECTION FAILED: left out of the score", flush=True)
-            apply_baseline(args.region)
-            continue
+            row |= {"status": "injection_failed", "passed": None}
+            return row, row
         result = grade(scenario, transcript.diagnosis, transcript.tools_called)
-        row = {
-            **base_row,
+        print(
+            f"  {'PASS' if result.passed else 'FAIL'}  calls={result.tool_calls} coverage={result.evidence_coverage}"
+            + ("  (hit the turn limit)" if transcript.hit_turn_limit else ""),
+            flush=True,
+        )
+        row |= {
             "status": "graded",
             "passed": result.passed,
             **asdict(result),
             "tokens_in": transcript.input_tokens,
             "tokens_out": transcript.output_tokens,
             "seconds": transcript.seconds,
-            "load": asdict(load.stats),
+            "hit_turn_limit": transcript.hit_turn_limit,
         }
-        rows.append(row)
-        _write(
-            out_dir / f"{scenario.id}-{trial}.json",
-            {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages},
-        )
-        print(
-            f"  {'PASS' if result.passed else 'FAIL'}  calls={result.tool_calls} coverage={result.evidence_coverage}",
-            flush=True,
-        )
-        apply_baseline(args.region)
+        return row, {**row, "diagnosis": transcript.diagnosis, "messages": transcript.messages}
 
+    rows: list[dict[str, Any]] = []
+    try:
+        run_all(order_runs(selected, args.trials), out_dir, attempt, lambda: apply_baseline(args.region), rows)
+    finally:
+        _summarize(out_dir, args.model, rows)
+
+
+def run_all(
+    runs: list[tuple[Scenario, int]],
+    out_dir: Path,
+    attempt: Callable[[Scenario, int, dict[str, Any]], tuple[dict[str, Any], dict[str, Any]]],
+    restore: Callable[[], None],
+    rows: list[dict[str, Any]],
+) -> None:
+    """Runs each (scenario, trial) and restores the sandbox after every one, whatever happened.
+
+    A run that already has a result file in out_dir is skipped and its row reused (--resume). An exception
+    from the API, the server or the harness is recorded as run_error (in <id>-<trial>.error.json, so a
+    resume retries it) and the next run starts. If the restore itself fails the sandbox can't be trusted
+    for later runs, so that error stops everything.
+    """
+    for scenario, trial in runs:
+        result_file = out_dir / f"{scenario.id}-{trial}.json"
+        if result_file.exists():
+            saved = json.loads(result_file.read_text(encoding="utf-8"))
+            rows.append({k: v for k, v in saved.items() if k not in ("diagnosis", "messages")})
+            print(f"[{scenario.id} #{trial}] already done ({saved.get('status')}), skipped", flush=True)
+            continue
+        print(f"[{scenario.id} #{trial}] injecting…", flush=True)
+        base_row = {
+            "scenario": scenario.id,
+            "trial": trial,
+            "kind": scenario.kind,
+            "difficulty": scenario.difficulty,
+            "category": scenario.category,
+        }
+        try:
+            row, payload = attempt(scenario, trial, base_row)
+            _write(result_file, payload)
+            out_dir.joinpath(f"{scenario.id}-{trial}.error.json").unlink(missing_ok=True)
+        except Exception as exc:
+            row = {**base_row, "status": "run_error", "passed": None, "error": f"{type(exc).__name__}: {exc}"}
+            _write(out_dir / f"{scenario.id}-{trial}.error.json", {**row, "traceback": traceback.format_exc()})
+            print(f"  RUN ERROR: {row['error']}. Left out of the score.", flush=True)
+        finally:
+            restore()
+        rows.append(row)
+
+
+def _resume_dir(value: str) -> Path:
+    path = Path(value)
+    candidates = [path, RESULTS_DIR / path] if not path.is_absolute() else [path]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate.resolve()
+    raise SystemExit(f"--resume: no results folder at {value}")
+
+
+def _summarize(out_dir: Path, model: str, rows: list[dict[str, Any]]) -> None:
     graded = [r for r in rows if r["status"] == "graded"]
-    failed_injections = [r["scenario"] for r in rows if r["status"] == "injection_failed"]
+    unscored = {s: [r["scenario"] for r in rows if r["status"] == s] for s in ("injection_failed", "run_error")}
     passed = sum(r["passed"] for r in graded)
     _write(
-        out_dir / "summary.json",
-        {
-            "model": args.model,
-            "passed": passed,
-            "graded": len(graded),
-            "injection_failed": failed_injections,
-            "rows": rows,
-        },
+        out_dir / "summary.json", {"model": model, "passed": passed, "graded": len(graded), **unscored, "rows": rows}
     )
-    excluded = (
-        f" ({len(failed_injections)} injection_failed, not scored: {', '.join(failed_injections)})"
-        if failed_injections
-        else ""
-    )
-    print(f"\n{passed}/{len(graded)} passed{excluded}. Results in {out_dir.relative_to(REPO_ROOT)}")
+    notes = [f"{len(ids)} {status}: {', '.join(ids)}" for status, ids in unscored.items() if ids]
+    excluded = f" (not scored: {'; '.join(notes)})" if notes else ""
+    print(f"\n{passed}/{len(graded)} passed{excluded}. Results in {out_dir}")
 
 
 def _write(path: Path, payload: object) -> None:
@@ -211,6 +245,7 @@ def main() -> None:
     p_run.add_argument("ids", nargs="*", help="scenario ids (default: all)")
     p_run.add_argument("--trials", type=int, default=1)
     p_run.add_argument("--model", default=None)
+    p_run.add_argument("--resume", metavar="FOLDER", help="results folder of an earlier run: skip runs with a result")
     p_run.set_defaults(func=cmd_run)
 
     args = parser.parse_args()

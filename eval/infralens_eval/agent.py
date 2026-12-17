@@ -23,6 +23,13 @@ DEFAULT_SERVER = os.environ.get(
 MAX_TURNS = 25
 READER_ROLE = "infralens-reader"
 _STATIC_CREDENTIALS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+# Credentials for the harness's own Claude calls. No MCP server needs them, and from 2.9 one server is
+# third-party code.
+_HARNESS_SECRETS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+FINAL_ANSWER_PROMPT = (
+    "You have reached the turn limit. Do not call any more tools. Give your final answer now, "
+    "in the required format, from the evidence you have."
+)
 
 SYSTEM_PROMPT = """You are the on-call engineer for a small AWS service: an orders API and a queue worker
 on ECS Fargate (cluster {cluster}, service {service}, logs in {log_group}), with an ALB, SQS and DynamoDB.
@@ -54,7 +61,7 @@ def server_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     assumes the reader role itself); check_reader_identity still refuses anything but the reader role.
     """
     environ = dict(os.environ if environ is None else environ)
-    env = {**environ}
+    env = {k: v for k, v in environ.items() if k not in _HARNESS_SECRETS}
     if profile := environ.get("INFRALENS_SERVER_PROFILE", READER_ROLE):
         env["AWS_PROFILE"] = profile
         for key in _STATIC_CREDENTIALS:
@@ -94,6 +101,7 @@ class Transcript:
     output_tokens: int = 0
     seconds: float = 0.0
     stop_reason: str | None = None
+    hit_turn_limit: bool = False
     messages: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -115,9 +123,9 @@ async def investigate(
     model: str = DEFAULT_MODEL,
     server_command: str = DEFAULT_SERVER,
 ) -> Transcript:
+    """Runs one investigation. The caller checks the server identity first (cmd_run does, once per run)."""
     command, *args = shlex.split(server_command)
     env = server_env()
-    check_reader_identity(env)
     params = StdioServerParameters(command=command, args=args, env=env)
     client = anthropic.AsyncAnthropic()
     started = time.monotonic()
@@ -129,20 +137,9 @@ async def investigate(
         transcript = Transcript(diagnosis="")
         messages: list[dict[str, Any]] = [{"role": "user", "content": f"Incident report: {report}"}]
 
+        system = SYSTEM_PROMPT.format(**context)
         for _ in range(MAX_TURNS):
-            response = await client.messages.create(
-                model=model,
-                max_tokens=4096,
-                system=SYSTEM_PROMPT.format(**context),
-                tools=tools,
-                messages=messages,
-            )
-            transcript.turns += 1
-            transcript.input_tokens += response.usage.input_tokens
-            transcript.output_tokens += response.usage.output_tokens
-            transcript.stop_reason = response.stop_reason
-            messages.append({"role": "assistant", "content": [b.model_dump() for b in response.content]})
-
+            response = await _ask(client, transcript, model=model, system=system, tools=tools, messages=messages)
             tool_uses = [b for b in response.content if b.type == "tool_use"]
             if response.stop_reason != "tool_use" or not tool_uses:
                 transcript.diagnosis = "\n".join(b.text for b in response.content if b.type == "text")
@@ -155,7 +152,32 @@ async def investigate(
                 text, is_error = _result_text(result)
                 results.append({"type": "tool_result", "tool_use_id": use.id, "content": text, "is_error": is_error})
             messages.append({"role": "user", "content": results})
+        else:
+            await final_answer(client, transcript, model=model, system=system, tools=tools, messages=messages)
 
         transcript.seconds = round(time.monotonic() - started, 1)
         transcript.messages = messages
         return transcript
+
+
+async def _ask(client: Any, transcript: Transcript, **request: Any) -> Any:
+    """One messages.create call, recorded in the transcript and appended to the history."""
+    response = await client.messages.create(max_tokens=4096, **request)
+    transcript.turns += 1
+    transcript.input_tokens += response.usage.input_tokens
+    transcript.output_tokens += response.usage.output_tokens
+    transcript.stop_reason = response.stop_reason
+    request["messages"].append({"role": "assistant", "content": [b.model_dump() for b in response.content]})
+    return response
+
+
+async def final_answer(client: Any, transcript: Transcript, **request: Any) -> None:
+    """After MAX_TURNS, ask once more for the answer with tools turned off, so the diagnosis is not left empty.
+
+    The history ends with the last tool results, not yet sent; the request goes in the same user message.
+    Tools stay defined because the history holds tool_use blocks; tool_choice "none" stops new calls.
+    """
+    transcript.hit_turn_limit = True
+    request["messages"][-1]["content"].append({"type": "text", "text": FINAL_ANSWER_PROMPT})
+    response = await _ask(client, transcript, tool_choice={"type": "none"}, **request)
+    transcript.diagnosis = "\n".join(b.text for b in response.content if b.type == "text")

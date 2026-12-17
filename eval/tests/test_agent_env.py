@@ -69,3 +69,13 @@ def test_unreachable_identity_stops_the_run(sts):
     sts.arn = RuntimeError("The config profile (infralens-reader) could not be found")
     with pytest.raises(ServerIdentityError, match="Could not check"):
         check_reader_identity({"AWS_PROFILE": "infralens-reader"})
+
+
+@pytest.mark.parametrize("profile", [None, ""])  # also when the caller's credentials are kept (CI)
+def test_server_never_gets_the_harness_anthropic_credentials(profile):
+    environ = {**ADMIN, "ANTHROPIC_API_KEY": "sk-ant-x", "ANTHROPIC_AUTH_TOKEN": "tok", "PATH": "/bin"}
+    if profile is not None:
+        environ["INFRALENS_SERVER_PROFILE"] = profile
+    env = server_env(environ)
+    assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} & env.keys()
+    assert environ["ANTHROPIC_API_KEY"] == "sk-ant-x"  # the harness's own environment is untouched
