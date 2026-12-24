@@ -292,6 +292,17 @@ def cmd_judge_check(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_label(args: argparse.Namespace) -> None:
+    """Asks for your own labels on a folder's fault transcripts, showing no grades. Free: no Claude calls."""
+    from .labels import label_folder
+
+    out_dir = _resume_dir(args.folder, None)
+    try:
+        label_folder(out_dir, {s.id: s for s in load_catalog().scenarios})
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped; every answer given so far is saved.")
+
+
 def _write(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
@@ -329,6 +340,10 @@ def main() -> None:
     p_jc = sub.add_parser("judge-check", help="run the real judge on eval/judge_cases.yaml (costs a few cents)")
     p_jc.add_argument("ids", nargs="*", help="case ids (default: all with expect_judge)")
     p_jc.set_defaults(func=cmd_judge_check)
+
+    p_label = sub.add_parser("label", help="label saved transcripts yourself, to check the judge (free)")
+    p_label.add_argument("folder", help="results folder")
+    p_label.set_defaults(func=cmd_label)
 
     sub.add_parser("restore", help="return the sandbox to the healthy baseline").set_defaults(func=cmd_restore)
 
