@@ -31,20 +31,24 @@ class Clock:
 
 class Ecs:
     def __init__(self, states, newest=f"{TD}:9"):
-        self.states, self.newest = list(states), newest
+        self.states, self.newest, self.updates = list(states), newest, []
 
     def describe_services(self, **_):
         state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
         return {"services": [state]}
+
+    def update_service(self, **kwargs):
+        self.updates.append(kwargs)
 
     def describe_task_definition(self, taskDefinition):
         assert taskDefinition == "infralens-api"
         return {"taskDefinition": {"taskDefinitionArn": self.newest}}
 
 
-def stable(rev=9, running=1):
+def stable(rev=9, running=1, desired=None):
     return {
         "deployments": [{"status": "PRIMARY", "rolloutState": "COMPLETED", "taskDefinition": f"{TD}:{rev}"}],
+        "desiredCount": running if desired is None else desired,
         "runningCount": running,
         "pendingCount": 0,
     }
@@ -135,7 +139,11 @@ def test_purge_cooldown_is_waited_out(clock):
     [
         ({"ecs": Ecs([ROLLING])}, "service stable on the newest revision", "Expected one COMPLETED deployment"),
         ({"ecs": Ecs([stable(rev=8)])}, "service stable on the newest revision", "newest revision is infralens-api:9"),
-        ({"ecs": Ecs([stable(running=2)])}, "service stable on the newest revision", "exactly one running task"),
+        (
+            {"ecs": Ecs([stable(running=2, desired=1)])},
+            "service stable on the newest revision",
+            "exactly one running task",
+        ),
         ({"sqs": Sqs(depth=3)}, "queues empty", "'infralens-orders': 3"),
         ({"elb": Elb("unhealthy")}, "targets healthy and alarms OK", "'10.40.1.5': 'unhealthy'"),
         ({"cw": Cw({"dlq": "ALARM"})}, "targets healthy and alarms OK", "'dlq': 'ALARM'"),
@@ -147,6 +155,25 @@ def test_gives_up_after_fifteen_minutes_naming_the_failed_check(clock, kwargs, f
     assert f"after 15 minutes: {failed} failed" in str(err.value)
     assert detail in str(err.value)
     assert 900 <= clock.now < 900 + inject.POLL_SECONDS + 1
+
+
+def test_service_scaled_out_by_autoscaling_is_set_back_to_one_task(clock):
+    # After autoscaling-capped: the apply resets desired to 1, the still-firing CPU alarm scales it out to 3 again.
+    scaled_out = stable(running=3, desired=3)
+    ecs = Ecs([ROLLING, scaled_out, scaled_out, stable(running=3, desired=1), stable()])
+    _, lines = run(clock, ecs=ecs)
+    assert ecs.updates == [
+        {"cluster": "infralens-sandbox", "service": "infralens-api", "desiredCount": 1},
+        {"cluster": "infralens-sandbox", "service": "infralens-api", "desiredCount": 1},
+    ]
+    assert lines[0].startswith("  restore: service stable on the newest revision")
+
+
+def test_desired_count_is_not_touched_during_a_rollout(clock):
+    rolling_scaled = {**ROLLING, "desiredCount": 3}
+    ecs = Ecs([rolling_scaled, stable()])
+    run(clock, ecs=ecs)
+    assert ecs.updates == []
 
 
 def test_missing_alarm_is_not_ok(clock):

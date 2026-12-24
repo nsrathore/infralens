@@ -55,6 +55,7 @@ def render_tfvars(tfvars: dict[str, Any], account_id: str, region: str) -> dict[
     return rendered
 
 
+BASELINE_TASKS = 1  # infra/sandbox desired_count and autoscaling_min defaults
 RESTORE_TIMEOUT_SECONDS = 900  # alarms can take 6-7 minutes to clear after a noisy incident
 POLL_SECONDS = 10
 PURGE_IN_PROGRESS = {"AWS.SimpleQueueService.PurgeQueueInProgress", "PurgeQueueInProgress"}
@@ -78,7 +79,8 @@ def apply_baseline(
     """Healthy state = variable defaults, proven rather than assumed.
 
     After `terraform apply` (which also reverts out-of-band drift), in order:
-      1. the service is stable with one running task on the newest task definition revision;
+      1. the service is stable with one running task on the newest task definition revision
+         (if autoscaling scaled it out, it is set back to one task: see service_stable);
       2. the orders, dead-letter and legacy queues are purged and read empty;
       3. every target is healthy and every alarm reads OK.
     All three share one deadline, `timeout` seconds after the apply; RestoreError names the check that failed.
@@ -113,12 +115,24 @@ def apply_baseline(
 
 
 def service_stable(ecs: Any, cluster: str, service: str) -> Check:
+    """One COMPLETED deployment, exactly one running task, on the newest revision.
+
+    After a CPU-heavy incident the scale-out alarm can still be firing when the apply resets the desired count,
+    so autoscaling scales the service out again, and scale-in takes longer than the restore deadline.
+    So once the rollout is complete, a desired count above the baseline is set back to it on every poll.
+    """
     svc = ecs.describe_services(cluster=cluster, services=[service])["services"][0]
     deployments = svc.get("deployments", [])
     rollouts = [(d.get("status"), d.get("rolloutState"), _revision(d.get("taskDefinition", ""))) for d in deployments]
-    seen = f"deployments={rollouts}, running={svc.get('runningCount')}, pending={svc.get('pendingCount')}"
+    seen = (
+        f"deployments={rollouts}, desired={svc.get('desiredCount')}, "
+        f"running={svc.get('runningCount')}, pending={svc.get('pendingCount')}"
+    )
     if len(deployments) != 1 or deployments[0].get("rolloutState") != "COMPLETED":
         return False, f"Expected one COMPLETED deployment; saw {seen}."
+    if (svc.get("desiredCount") or 0) > BASELINE_TASKS:
+        ecs.update_service(cluster=cluster, service=service, desiredCount=BASELINE_TASKS)
+        return False, f"Autoscaling scaled the service out; set desired count back to {BASELINE_TASKS}. Saw {seen}."
     if svc.get("runningCount") != 1 or svc.get("pendingCount"):
         return False, f"Expected exactly one running task; saw {seen}."
     current = deployments[0]["taskDefinition"]
