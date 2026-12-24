@@ -7,3 +7,7 @@ models:
   # cache_write_5m: 5-minute cache writes, 1.25x input. cache_read: cache hits.
   claude-sonnet-5-5: { input: 2.00, cache_write_5m: 2.50, cache_read: 0.10, output: 10.00 }
   claude-opus-5-5: { input: 4.00, cache_write_5m: 5.00, cache_read: 0.20, output: 20.00 }
+# Message Batches (regrade --batch): "All usage is charged at 50% of standard prices"; the batch table lists
+# Claude Opus 5.5 at $2 input / $10 output. Checked 2026-12-24 on platform.claude.com batch-processing.
+batch_models:
+  claude-opus-5-5: { input: 2.00, cache_write_5m: 2.50, cache_read: 0.10, output: 10.00 }

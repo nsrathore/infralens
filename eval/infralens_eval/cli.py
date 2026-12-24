@@ -198,11 +198,11 @@ def cmd_run(args: argparse.Namespace) -> None:
 def cmd_regrade(args: argparse.Namespace) -> None:
     """Grades saved transcripts again: those never graded, those the judge failed on, and those judged by
     another prompt version (or all, with --all). Costs judge calls only; no sandbox needed."""
-    from .judge import judge, judge_version, prompt_hash
+    from .judge import BatchJudge, judge, judge_version, prompt_hash
     from .runner import regrade, summarize
 
     out_dir = _resume_dir(args.folder, None)
-    price_for(JUDGE_MODEL)
+    price_for(JUDGE_MODEL, batch=args.batch)
     catalog = load_catalog()
     rows = regrade(
         out_dir,
@@ -213,6 +213,8 @@ def cmd_regrade(args: argparse.Namespace) -> None:
         prompt_hash=prompt_hash(),
         max_usd=args.max_usd,
         judge_version=judge_version(),
+        batch=BatchJudge() if args.batch else None,
+        batch_size=args.batch_size,
     )
     summary_file = out_dir / "summary.json"
     old = json.loads(summary_file.read_text(encoding="utf-8")) if summary_file.exists() else {}
@@ -314,6 +316,14 @@ def main() -> None:
     p_rg.add_argument("folder", help="results folder")
     p_rg.add_argument("--all", action="store_true", help="regrade every saved transcript, not just stale ones")
     p_rg.add_argument("--max-usd", type=float, default=None, help="stop once judge spend reaches this")
+    p_rg.add_argument(
+        "--batch",
+        action="store_true",
+        help="judge through the Message Batches API at half price (results within 24 hours, usually under one)",
+    )
+    p_rg.add_argument(
+        "--batch-size", type=int, default=20, help="transcripts per batch; --max-usd is checked between batches"
+    )
     p_rg.set_defaults(func=cmd_regrade)
 
     p_jc = sub.add_parser("judge-check", help="run the real judge on eval/judge_cases.yaml (costs a few cents)")

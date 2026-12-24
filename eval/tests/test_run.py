@@ -51,6 +51,15 @@ def test_turn_limit_asks_once_more_with_tools_off():
 # ---------------------------------------------------------------- cost
 
 
+def test_batch_prices_for_the_judge_are_half_of_standard_for_every_token_kind():
+    from infralens_eval.judge import JUDGE_MODEL
+    from infralens_eval.prices import price_for
+
+    standard, batch = price_for(JUDGE_MODEL), price_for(JUDGE_MODEL, batch=True)
+    for field in ("input", "cache_write_5m", "cache_read", "output"):
+        assert getattr(batch, field) == pytest.approx(getattr(standard, field) / 2)
+
+
 def test_price_file_prices_every_token_kind_and_refuses_unknown_models(tmp_path):
     from infralens_eval.prices import PriceError, price_for
 
@@ -62,6 +71,8 @@ def test_price_file_prices_every_token_kind_and_refuses_unknown_models(tmp_path)
     ) == pytest.approx(14.60)
     with pytest.raises(PriceError, match="no complete price for claude-unknown"):
         price_for("claude-unknown")
+    with pytest.raises(PriceError, match="no complete batch price for claude-sonnet-5-5"):
+        price_for("claude-sonnet-5-5", batch=True)  # only the judge is batched; nothing guesses a discount
     partial = tmp_path / "p.yaml"
     partial.write_text('checked: "x"\nmodels:\n  m: {input: 1, output: 2}\n')
     with pytest.raises(PriceError):

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
@@ -94,6 +96,7 @@ class Judgement:
     prompt_version: str = JUDGE_PROMPT_VERSION
     prompt_hash: str = ""
     cost_usd: float = 0.0
+    batch: bool = False  # graded through the Message Batches API, at batch prices
 
     @property
     def correct(self) -> bool:
@@ -164,17 +167,78 @@ def judge(
 
         client = anthropic.Anthropic()
     response = client.messages.create(**judge_request(scenario, started_at, diagnosis, messages))
-    if response.stop_reason != "end_turn":
-        raise JudgeError(f"judge stopped with {response.stop_reason}")
-    text = next((b.text for b in response.content if b.type == "text"), "")
-    usage = response.usage
-    cost = price_for(JUDGE_MODEL).cost(
+    return _judgement(response, batch=False)
+
+
+def _judgement(message: Any, *, batch: bool) -> Judgement:
+    """Parses one judge reply and prices it at standard or batch prices."""
+    if message.stop_reason != "end_turn":
+        raise JudgeError(f"judge stopped with {message.stop_reason}")
+    text = next((b.text for b in message.content if b.type == "text"), "")
+    usage = message.usage
+    cost = price_for(JUDGE_MODEL, batch=batch).cost(
         input_tokens=usage.input_tokens,
         cache_write_tokens=getattr(usage, "cache_creation_input_tokens", None) or 0,
         cache_read_tokens=getattr(usage, "cache_read_input_tokens", None) or 0,
         output_tokens=usage.output_tokens,
     )
-    return Judgement(**json.loads(text), prompt_hash=prompt_hash(), cost_usd=round(cost, 6))
+    return Judgement(**json.loads(text), prompt_hash=prompt_hash(), cost_usd=round(cost, 6), batch=batch)
+
+
+BatchItem = tuple[str, Scenario, datetime, str, list[dict[str, Any]]]  # custom_id, scenario, start, diagnosis, msgs
+
+
+class BatchJudge:
+    """The same judge request, sent as one Message Batch: half the price, results within 24 hours.
+
+    submit() returns the batch id; collect() waits until the batch has ended and returns a Judgement, or a
+    JudgeError for a refused, truncated, errored, canceled or expired request, for each custom_id.
+    """
+
+    def __init__(
+        self,
+        client: Any = None,
+        *,
+        poll_seconds: float = 60,
+        sleep: Callable[[float], None] = time.sleep,
+        report: Callable[[str], None] = lambda line: print(line, flush=True),
+    ):
+        if client is None:
+            import anthropic
+
+            client = anthropic.Anthropic()
+        self.client, self.poll_seconds, self.sleep, self.report = client, poll_seconds, sleep, report
+
+    def submit(self, items: list[BatchItem]) -> str:
+        requests = [{"custom_id": cid, "params": judge_request(s, t, d, m)} for cid, s, t, d, m in items]
+        batch = self.client.messages.batches.create(requests=requests)
+        self.report(f"  judge batch {batch.id}: {len(requests)} requests submitted")
+        return batch.id
+
+    def collect(self, batch_id: str) -> dict[str, Judgement | JudgeError]:
+        while True:
+            batch = self.client.messages.batches.retrieve(batch_id)
+            if batch.processing_status == "ended":
+                break
+            counts = batch.request_counts
+            self.report(
+                f"  judge batch {batch_id}: {batch.processing_status}, {counts.processing} processing, "
+                f"{counts.succeeded} succeeded, {counts.errored} errored"
+            )
+            self.sleep(self.poll_seconds)
+        results: dict[str, Judgement | JudgeError] = {}
+        for item in self.client.messages.batches.results(batch_id):
+            outcome = item.result
+            if outcome.type == "succeeded":
+                try:
+                    results[item.custom_id] = _judgement(outcome.message, batch=True)
+                except JudgeError as exc:
+                    results[item.custom_id] = exc
+            else:
+                detail = getattr(getattr(getattr(outcome, "error", None), "error", None), "type", None)
+                suffix = f": {detail}" if detail else ""
+                results[item.custom_id] = JudgeError(f"batch request {outcome.type}{suffix}")
+        return results
 
 
 # ---------------------------------------------------------------- known cases (eval/judge_cases.yaml)

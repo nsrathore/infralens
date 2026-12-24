@@ -69,7 +69,7 @@ def grade_saved(scenario: Scenario, payload: dict[str, Any], judge_fn: Judge) ->
     keyword = grade(scenario, payload["diagnosis"], payload["tools_called"])
     judgement = None
     payload |= {"keyword": asdict(keyword), "judge": None, "judge_error": None}
-    if scenario.kind != "control" and keyword.verdict == "fault":
+    if _judged(scenario, keyword.verdict):
         try:
             judgement = judge_fn(
                 scenario, datetime.fromisoformat(payload["injected_at"]), payload["diagnosis"], payload["messages"]
@@ -93,6 +93,15 @@ def grade_saved(scenario: Scenario, payload: dict[str, Any], judge_fn: Judge) ->
         "cost_usd": round(transcript_cost + judge_cost, 6),
     }
     return payload
+
+
+def _judged(scenario: Scenario, verdict: str) -> bool:
+    """Controls are graded on the verdict line; a fault the investigator called no_fault is simply wrong."""
+    return scenario.kind != "control" and verdict == "fault"
+
+
+def needs_judge(scenario: Scenario, payload: dict[str, Any]) -> bool:
+    return _judged(scenario, grade(scenario, payload["diagnosis"], payload["tools_called"]).verdict)
 
 
 def _report(server: str, payload: dict[str, Any]) -> None:
@@ -314,6 +323,9 @@ def needs_regrade(payload: dict[str, Any], prompt_version: str, prompt_hash: str
     return bool(judge) and (judge.get("prompt_version"), judge.get("prompt_hash")) != (prompt_version, prompt_hash)
 
 
+PENDING_BATCH = "judge-batch-pending.json"  # a submitted judge batch whose results are not written yet
+
+
 def regrade(
     out_dir: Path,
     scenarios: dict[str, Scenario],
@@ -324,30 +336,113 @@ def regrade(
     prompt_hash: str,
     max_usd: float | None = None,
     judge_version: str | None = None,
+    batch: Any = None,
+    batch_size: int = 20,
 ) -> list[dict[str, Any]]:
     """Grades saved transcripts again and rewrites their files; returns every row in the folder. A regraded
-    file's provenance names the new judge, and keeps the one it was first graded by as judge_at_run."""
-    rows, spent = [], 0.0
+    file's provenance names the new judge, and keeps the one it was first graded by as judge_at_run.
+
+    With batch (a judge.BatchJudge), transcripts are judged batch_size at a time as Message Batches at half
+    price. --max-usd is checked before each batch, so the last one can pass it by up to one batch's cost.
+    The submitted batch's id is kept in PENDING_BATCH until its grades are written: if regrade is stopped
+    while a batch runs, the next `regrade --batch` collects that batch instead of paying for it again.
+    """
+    pending_file = out_dir / PENDING_BATCH
+    spent = 0.0
+    if pending_file.exists():
+        if batch is None:
+            raise RuntimeError(
+                f"{pending_file.name}: a judge batch is still pending; run regrade with --batch to collect it "
+                "rather than paying for those grades twice"
+            )
+        pending = json.loads(pending_file.read_text(encoding="utf-8"))
+        print(f"Collecting judge batch {pending['batch_id']} from an earlier regrade")
+        paths = [out_dir / name for name in pending["files"]]
+        spent += _grade_batch(paths, pending["ids"], batch.collect(pending["batch_id"]), scenarios, judge_version)
+        pending_file.unlink()
+
+    todo = []
     for path in saved_results(out_dir):
         payload = json.loads(path.read_text(encoding="utf-8"))
         has_transcript = "diagnosis" in payload and "messages" in payload
         if has_transcript and (everything or needs_regrade(payload, prompt_version, prompt_hash)):
+            todo.append(path)
+
+    if batch is None:
+        for path in todo:
             if max_usd is not None and spent >= max_usd:
                 print(f"Spent ${spent:.2f} of --max-usd ${max_usd:.2f} on the judge; {path.name} left as it was")
-            else:
-                before = payload.get("judge_cost_usd") or 0.0
-                grade_saved(scenarios[payload["scenario"]], payload, judge_fn)
-                spent += payload.get("judge_cost_usd") or 0.0
-                # The earlier judge call was spent too: keep it in the run's total.
-                payload["regrade_cost_usd"] = round((payload.get("regrade_cost_usd") or 0.0) + before, 6)
-                payload["cost_usd"] = round(payload["cost_usd"] + payload["regrade_cost_usd"], 6)
-                if judge_version and payload.get("provenance"):
-                    payload["provenance"].setdefault("judge_at_run", payload["provenance"].get("judge"))
-                    payload["provenance"]["judge"] = judge_version
-                _write(path, payload)
-                _report(payload["server"], payload)
-        rows.append(_row_only(payload))
-    return rows
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            spent += _regrade_one(path, payload, scenarios[payload["scenario"]], judge_fn, judge_version)
+    else:
+        for start in range(0, len(todo), batch_size):
+            chunk = todo[start : start + batch_size]
+            if max_usd is not None and spent >= max_usd:
+                names = ", ".join(p.name for p in todo[start:])
+                print(f"Spent ${spent:.2f} of --max-usd ${max_usd:.2f} on the judge; left as they were: {names}")
+                break
+            ids, items = {}, []
+            for i, path in enumerate(chunk):
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                scenario = scenarios[payload["scenario"]]
+                if needs_judge(scenario, payload):
+                    cid = f"r{start + i:03d}-{path.stem}"[:64]
+                    ids[path.name] = cid
+                    started = datetime.fromisoformat(payload["injected_at"])
+                    items.append((cid, scenario, started, payload["diagnosis"], payload["messages"]))
+            results: dict[str, Any] = {}
+            if items:
+                batch_id = batch.submit(items)
+                _write(pending_file, {"batch_id": batch_id, "files": [p.name for p in chunk], "ids": ids})
+                print(f"  if regrade stops before the batch ends, rerun `regrade --batch` to collect {batch_id}")
+                results = batch.collect(batch_id)
+            spent += _grade_batch(chunk, ids, results, scenarios, judge_version)
+            pending_file.unlink(missing_ok=True)
+
+    return [_row_only(json.loads(p.read_text(encoding="utf-8"))) for p in saved_results(out_dir)]
+
+
+def _grade_batch(
+    paths: list[Path],
+    ids: dict[str, str],
+    results: dict[str, Any],
+    scenarios: dict[str, Scenario],
+    judge_version: str | None,
+) -> float:
+    """Writes the grades of one judge batch; returns what its judge calls cost."""
+    spent = 0.0
+    for path in paths:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        cid = ids.get(path.name)
+
+        def precomputed(*_: Any, cid: str | None = cid, name: str = path.name) -> Any:
+            outcome = results.get(cid) if cid else None
+            if outcome is None:
+                raise RuntimeError(f"the judge batch has no result for {cid or name}")
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        spent += _regrade_one(path, payload, scenarios[payload["scenario"]], precomputed, judge_version)
+    return spent
+
+
+def _regrade_one(
+    path: Path, payload: dict[str, Any], scenario: Scenario, judge_fn: Judge, judge_version: str | None
+) -> float:
+    """Grades one saved transcript, keeps every earlier judge cost in its total, and rewrites its file."""
+    before = payload.get("judge_cost_usd") or 0.0
+    grade_saved(scenario, payload, judge_fn)
+    # The earlier judge call was spent too: keep it in the run's total.
+    payload["regrade_cost_usd"] = round((payload.get("regrade_cost_usd") or 0.0) + before, 6)
+    payload["cost_usd"] = round(payload["cost_usd"] + payload["regrade_cost_usd"], 6)
+    if judge_version and payload.get("provenance"):
+        payload["provenance"].setdefault("judge_at_run", payload["provenance"].get("judge"))
+        payload["provenance"]["judge"] = judge_version
+    _write(path, payload)
+    _report(payload["server"], payload)
+    return payload.get("judge_cost_usd") or 0.0
 
 
 # ---------------------------------------------------------------- summary

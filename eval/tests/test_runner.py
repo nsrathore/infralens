@@ -12,7 +12,7 @@ from infralens_eval.catalog import load_catalog
 from infralens_eval.judge import Judgement
 from infralens_eval.prices import BudgetExceeded
 from infralens_eval.ready import ReadyResult
-from infralens_eval.runner import needs_regrade, regrade, run_all, spent_usd, summarize
+from infralens_eval.runner import PENDING_BATCH, needs_regrade, regrade, run_all, spent_usd, summarize
 
 T0 = datetime(2026, 12, 17, 5, 0, tzinfo=UTC)
 GOOD = {
@@ -384,6 +384,97 @@ def test_three_nights_add_one_trial_each_ungraded_then_one_regrade(catalog, tmp_
     assert judge.events.count("judge oom-kill") == 6  # faults only: controls are graded on the verdict line
     summary = summarize(tmp_path, graded, {"servers": ["infralens", "aws"]})
     assert all(s["graded"] == 6 for s in summary["per_server"].values())
+
+
+class FakeBatch:
+    """BatchJudge's interface: submit() returns an id; collect() returns a Judgement or an error per custom_id."""
+
+    def __init__(self, cost=0.025, fail=(), interrupt=False):
+        self.cost, self.fail, self.interrupt = cost, set(fail), interrupt
+        self.submitted, self.collected, self.items = [], [], {}
+
+    def submit(self, items):
+        batch_id = f"b{len(self.submitted) + 1}"
+        self.submitted.append([cid for cid, *_ in items])
+        self.items[batch_id] = items
+        return batch_id
+
+    def collect(self, batch_id):
+        self.collected.append(batch_id)
+        if self.interrupt:
+            raise KeyboardInterrupt
+        return {
+            cid: RuntimeError("batch request expired")
+            if cid in self.fail
+            else Judgement(**GOOD, prompt_hash="h", cost_usd=self.cost, batch=True)
+            for cid, *_ in self.items.get(batch_id, [])
+        }
+
+
+def _three_ungraded_nights(catalog, tmp_path):
+    scenarios = [catalog.get("oom-kill"), catalog.get("control-healthy")]
+    plan = [(s, t) for t in range(1, 4) for s in scenarios]
+    _run(World(), plan, tmp_path, grade=False)
+
+
+def _regrade(catalog, tmp_path, batch, **kwargs):
+    return regrade(
+        tmp_path,
+        {s.id: s for s in catalog.scenarios},
+        World(judge_fails=True).judge,  # never called in batch mode
+        everything=False,
+        prompt_version="judge-v1",
+        prompt_hash="h",
+        judge_version="claude-opus-5-5 effort=high judge-v1 (h)",
+        batch=batch,
+        **kwargs,
+    )
+
+
+def test_batch_regrade_judges_faults_only_in_batches_and_records_batch_costs(catalog, tmp_path):
+    _three_ungraded_nights(catalog, tmp_path)  # 12 transcripts: 6 oom-kill, 6 control-healthy
+    batch = FakeBatch()
+    rows = _regrade(catalog, tmp_path, batch, batch_size=5)
+    assert {r["status"] for r in rows} == {"graded"} and len(rows) == 12
+    # Files go in name order, 5 a batch: 5 controls (nothing to judge, no batch), 1 control + 4 faults, 2 faults.
+    assert [len(ids) for ids in batch.submitted] == [4, 2]
+    assert all(cid.startswith("r") and len(cid) <= 64 for ids in batch.submitted for cid in ids)
+    oom = [r for r in rows if r["scenario"] == "oom-kill"]
+    assert all(r["judge"]["batch"] and r["judge_cost_usd"] == pytest.approx(0.025) for r in oom)
+    assert all(r["cost_usd"] == pytest.approx(0.125) for r in oom)
+    assert not (tmp_path / PENDING_BATCH).exists()
+
+
+def test_batch_regrade_checks_the_cap_between_batches_and_failed_requests_are_retried(catalog, tmp_path):
+    _three_ungraded_nights(catalog, tmp_path)
+    batch = FakeBatch(cost=0.04, fail={"r006-oom-kill-1-aws"})
+    rows = _regrade(catalog, tmp_path, batch, batch_size=4, max_usd=0.03)
+    # 4 controls (free); then 2 controls + 2 faults, one expired: $0.04, past the cap, so the last 4 faults wait.
+    assert batch.submitted == [["r006-oom-kill-1-aws", "r007-oom-kill-1-infralens"]]
+    statuses = sorted(r["status"] for r in rows)
+    assert statuses.count("judge_error") == 1 and statuses.count("investigated") == 4
+
+    batch = FakeBatch(cost=0.04)
+    rows = _regrade(catalog, tmp_path, batch, batch_size=4)
+    assert {r["status"] for r in rows} == {"graded"}
+    assert sum(len(ids) for ids in batch.submitted) == 5  # the expired one and the four left by the cap
+
+
+def test_a_stopped_batch_regrade_collects_its_batch_instead_of_paying_again(catalog, tmp_path):
+    _three_ungraded_nights(catalog, tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        _regrade(catalog, tmp_path, FakeBatch(interrupt=True), batch_size=4)
+    pending = json.loads((tmp_path / PENDING_BATCH).read_text())
+    assert pending["batch_id"] == "b1" and len(pending["files"]) == 4
+
+    with pytest.raises(RuntimeError, match="still pending; run regrade with --batch"):
+        _regrade(catalog, tmp_path, None)  # a plain regrade would judge those transcripts a second time
+
+    batch = FakeBatch()
+    batch.items["b1"] = [(cid, None, None, None, None) for cid in pending["ids"].values()]
+    rows = _regrade(catalog, tmp_path, batch, batch_size=4)
+    assert batch.collected[0] == "b1" and set(pending["ids"].values()).isdisjoint(*batch.submitted)
+    assert {r["status"] for r in rows} == {"graded"} and not (tmp_path / PENDING_BATCH).exists()
 
 
 def test_each_nights_cap_counts_the_earlier_nights(catalog, tmp_path):

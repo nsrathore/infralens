@@ -44,9 +44,12 @@ class Price:
         return per_million / 1_000_000
 
 
-def price_for(model: str, path=PRICES_FILE) -> Price:
+def price_for(model: str, path=PRICES_FILE, *, batch: bool = False) -> Price:
+    """Standard prices, or with batch=True the Message Batches prices (a separate table, never derived)."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    entry = (data.get("models") or {}).get(model)
+    table = "batch_models" if batch else "models"
+    entry = (data.get(table) or {}).get(model)
     if not entry or any(not isinstance(entry.get(f), int | float) for f in _FIELDS):
-        raise PriceError(f"{path.name} has no complete price for {model}; add it (and the date you checked it).")
+        kind = "batch price" if batch else "price"
+        raise PriceError(f"{path.name} has no complete {kind} for {model}; add it (and the date you checked it).")
     return Price(model, str(data["checked"]), *(float(entry[f]) for f in _FIELDS))

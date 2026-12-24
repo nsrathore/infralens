@@ -10,10 +10,12 @@ from infralens_eval.grader import grade, parse_verdict, score
 from infralens_eval.judge import (
     JUDGE_MODEL,
     JUDGE_PROMPT_VERSION,
+    BatchJudge,
     JudgeError,
     Judgement,
     case_messages,
     judge,
+    judge_request,
     load_cases,
     prompt_hash,
 )
@@ -146,6 +148,65 @@ def test_judge_sees_the_truth_the_diagnosis_and_the_tool_results_and_records_its
 def test_a_refused_or_truncated_judgement_is_an_error(catalog):
     with pytest.raises(JudgeError, match="max_tokens"):
         judge(catalog.get("oom-kill"), datetime.now(UTC), "VERDICT: fault", [], client=_Client(ANSWER, "max_tokens"))
+
+
+class _Batches:
+    """client.messages.batches: in_progress for `polls` retrieves, then ended with the given results."""
+
+    def __init__(self, outcomes, polls=2):
+        self.outcomes, self.polls, self.created, self.retrieved = outcomes, polls, [], 0
+        self.messages = SimpleNamespace(batches=self)
+
+    def create(self, requests):
+        self.created.append(requests)
+        return SimpleNamespace(id="msgbatch_1")
+
+    def retrieve(self, batch_id):
+        assert batch_id == "msgbatch_1"
+        self.retrieved += 1
+        status = "ended" if self.retrieved > self.polls else "in_progress"
+        counts = SimpleNamespace(processing=1, succeeded=0, errored=0)
+        return SimpleNamespace(processing_status=status, request_counts=counts)
+
+    def results(self, batch_id):
+        for cid, outcome in self.outcomes.items():
+            yield SimpleNamespace(custom_id=cid, result=outcome)
+
+
+def _message(answer, stop_reason="end_turn"):
+    usage = SimpleNamespace(input_tokens=10_000, output_tokens=500)
+    content = [SimpleNamespace(type="text", text=json.dumps(answer))]
+    return SimpleNamespace(content=content, stop_reason=stop_reason, usage=usage)
+
+
+def test_batch_judge_sends_the_same_request_and_prices_results_at_batch_rates(catalog):
+    oom = catalog.get("oom-kill")
+    started = datetime(2026, 12, 17, 2, 0, tzinfo=UTC)
+    error = SimpleNamespace(error=SimpleNamespace(type="overloaded_error"))
+    client = _Batches(
+        {
+            "a": SimpleNamespace(type="succeeded", message=_message(ANSWER)),
+            "b": SimpleNamespace(type="succeeded", message=_message(ANSWER, "max_tokens")),
+            "c": SimpleNamespace(type="errored", error=error),
+            "d": SimpleNamespace(type="expired"),
+        }
+    )
+    sleeps, lines = [], []
+    batch = BatchJudge(client, sleep=sleeps.append, report=lines.append)
+    items = [(cid, oom, started, "VERDICT: fault", []) for cid in "abcd"]
+
+    results = batch.collect(batch.submit(items))
+
+    (requests,) = client.created
+    assert [r["custom_id"] for r in requests] == list("abcd")
+    assert requests[0]["params"] == judge_request(oom, started, "VERDICT: fault", [])  # same judge, same prompt
+    assert sleeps == [60, 60]  # polled until ended
+    a = results["a"]
+    assert isinstance(a, Judgement) and a.batch and a.prompt_hash == prompt_hash()
+    assert a.cost_usd == pytest.approx(10_000 * 2 / 1e6 + 500 * 10 / 1e6)  # half of 4 / 20
+    assert "max_tokens" in str(results["b"]) and isinstance(results["b"], JudgeError)
+    assert str(results["c"]) == "batch request errored: overloaded_error"
+    assert str(results["d"]) == "batch request expired"
 
 
 # ---------------------------------------------------------------- the two scores
