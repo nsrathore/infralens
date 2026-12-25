@@ -365,8 +365,9 @@ scenarios:
     inject:
       tfvars: { enable_dlq: false }
       actions: [send_poison_message]
-    report: The worker logs the same error over and over, and the queue-age alarm is firing.
-    ready_when: { check: alarm, alarm: queue-age }   # fires after ~8 minutes
+    report: The worker logs the same error over and over, and orders sent to the API are not all completing.
+    # Not the queue-age alarm: SQS leaves poison-pill messages out of ApproximateAgeOfOldestMessage, so it never fires.
+    ready_when: { check: logs_contain, all: ["JsonException", "receive count 3"] }   # third failed receive, ~2-3 min
     ground_truth:
       root_cause: >-
         A malformed (non-JSON) message is in the orders queue and fails on every receive. The queue
