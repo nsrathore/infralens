@@ -303,6 +303,17 @@ def cmd_label(args: argparse.Namespace) -> None:
         print("\nStopped; every answer given so far is saved.")
 
 
+def cmd_label_compare(args: argparse.Namespace) -> None:
+    """Your labels against the judge's grades, field by field, with every disagreement. Free: no Claude calls."""
+    from .labels import compare, load_labels, print_comparison
+
+    result = compare([_resume_dir(f, None) for f in args.folders], load_labels())
+    print_comparison(result)
+    if args.json:
+        _write(Path(args.json), result)
+        print(f"\nWritten to {args.json}")
+
+
 def _write(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
@@ -344,6 +355,11 @@ def main() -> None:
     p_label = sub.add_parser("label", help="label saved transcripts yourself, to check the judge (free)")
     p_label.add_argument("folder", help="results folder")
     p_label.set_defaults(func=cmd_label)
+
+    p_lc = sub.add_parser("label-compare", help="your labels against the judge's grades (free)")
+    p_lc.add_argument("folders", nargs="+", help="results folders")
+    p_lc.add_argument("--json", metavar="PATH", help="also write the comparison as JSON (for docs/RESULTS.md)")
+    p_lc.set_defaults(func=cmd_label_compare)
 
     sub.add_parser("restore", help="return the sandbox to the healthy baseline").set_defaults(func=cmd_restore)
 

@@ -5,7 +5,17 @@ import json
 import pytest
 
 from infralens_eval.catalog import load_catalog
-from infralens_eval.labels import QUESTIONS, label_folder, load_labels, render, to_label
+from infralens_eval.judge import Judgement
+from infralens_eval.labels import (
+    QUESTIONS,
+    compare,
+    derived,
+    label_folder,
+    load_labels,
+    print_comparison,
+    render,
+    to_label,
+)
 
 
 @pytest.fixture(scope="module")
@@ -92,7 +102,105 @@ def test_answers_are_saved_one_by_one_and_quit_keeps_them(folder, scenarios, tmp
     assert len(load_labels(labels_file)) == 1
 
 
-def test_the_questions_are_the_judges(scenarios):
+def test_the_questions_are_the_judges():
     from infralens_eval.judge import JUDGE_SCHEMA
 
     assert {f for f, _ in QUESTIONS} | {"supporting_call"} <= set(JUDGE_SCHEMA["properties"])
+
+
+# ---------------------------------------------------------------- label-compare
+
+
+def _judged(folder, stem, **answers):
+    path = folder / f"{stem}.json"
+    payload = json.loads(path.read_text())
+    judge = {
+        "root_cause_correct": True,
+        "supported": True,
+        "blamed_distractor": False,
+        "pre_incident_evidence": False,
+        "reasoning": f"reasoning for {stem}",
+        "model": "claude-opus-5-5",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "h",
+    } | answers
+    j = Judgement(
+        **{
+            k: judge[k]
+            for k in ("root_cause_correct", "supported", "blamed_distractor", "pre_incident_evidence", "reasoning")
+        },
+        supporting_call=1,
+        supporting_quote="q",
+    )
+    judge |= {"correct": j.correct, "evidence_backed": j.evidence_backed}
+    path.write_text(json.dumps(payload | {"status": "graded", "judge": judge}))
+
+
+def _label(**answers):
+    return {
+        "root_cause_correct": True,
+        "supported": True,
+        "blamed_distractor": False,
+        "pre_incident_evidence": False,
+    } | answers
+
+
+def test_derived_verdicts_match_the_judges_own_rule():
+    for rc in (True, False):
+        for sup in (True, False):
+            for blamed in (True, False):
+                for pre in (True, False):
+                    answers = {
+                        "root_cause_correct": rc,
+                        "supported": sup,
+                        "blamed_distractor": blamed,
+                        "pre_incident_evidence": pre,
+                    }
+                    j = Judgement(**answers, supporting_call=0, supporting_quote="", reasoning="")
+                    assert derived(answers) == {"correct": j.correct, "evidence_backed": j.evidence_backed}
+
+
+def test_compare_counts_agreement_per_field_and_lists_each_disagreement(folder):
+    _judged(folder, "oom-kill-1-aws")
+    _judged(folder, "oom-kill-1-infralens", supported=False)
+    _judged(folder, "wrong-queue-url-1-aws")  # judged but never labeled
+    labels = {
+        f"{folder.name}/oom-kill-1-aws": _label(),
+        f"{folder.name}/oom-kill-1-infralens": _label(note="call 1 shows exit 137"),
+        f"{folder.name}/control-healthy-1-aws": _label(),  # labeled, no judge record
+    }
+
+    result = compare([folder], labels)
+
+    assert result["compared"] == 2
+    assert result["agreement"]["root_cause_correct"] == {
+        "both_yes": 2,
+        "both_no": 0,
+        "you_yes_judge_no": 0,
+        "you_no_judge_yes": 0,
+        "agreed": 2,
+        "rate": 1.0,
+    }
+    assert result["agreement"]["supported"]["you_yes_judge_no"] == 1
+    assert result["agreement"]["evidence_backed"]["rate"] == 0.5
+    (d,) = result["disagreements"]
+    assert d["run"] == f"{folder.name}/oom-kill-1-infralens"
+    assert d["fields"] == {
+        "supported": {"you": True, "judge": False},
+        "evidence_backed": {"you": True, "judge": False},
+    }
+    assert d["your_note"] == "call 1 shows exit 137" and d["judge_reasoning"] == "reasoning for oom-kill-1-infralens"
+    assert result["labeled_not_graded"] == [f"{folder.name}/control-healthy-1-aws"]
+    assert result["graded_not_labeled"] == [f"{folder.name}/wrong-queue-url-1-aws"]
+    assert result["judges"] == ["claude-opus-5-5 judge-v1 (h)"]
+
+    lines = []
+    print_comparison(result, show=lines.append)
+    text = "\n".join(lines)
+    assert "Compared 2 transcripts" in text and "DISAGREE" in text and "1/2 50%" in text
+
+
+def test_nothing_to_compare_yet(folder):
+    result = compare([folder], {})
+    assert result["compared"] == 0 and all(a["rate"] is None for a in result["agreement"].values())
+    print_comparison(result, show=lambda _: None)

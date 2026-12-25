@@ -141,3 +141,97 @@ def label_folder(
             labeled += 1
     show(f"\nLabeled {labeled} this time; labels in {path}")
     return labeled
+
+
+# ---------------------------------------------------------------- your labels against the judge
+
+FIELDS = [field for field, _ in QUESTIONS]
+VERDICTS = ["correct", "evidence_backed"]  # what the scores count, derived the judge's way from the four answers
+
+
+def derived(answers: dict[str, Any]) -> dict[str, bool]:
+    """correct and evidence_backed from the four answers, exactly as judge.Judgement computes them."""
+    correct = bool(answers["root_cause_correct"]) and not answers["blamed_distractor"]
+    return {
+        "correct": correct,
+        "evidence_backed": correct and bool(answers["supported"]) and not answers["pre_incident_evidence"],
+    }
+
+
+def compare(out_dirs: list[Path], labels: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Every transcript that has both your label and a judge record, field by field. Labels on transcripts the
+    judge has not graded yet, and judged transcripts you have not labeled, are listed, not compared."""
+    pairs, not_graded, not_labeled = [], [], []
+    for out_dir in out_dirs:
+        for path in saved_results(out_dir):
+            name = key(out_dir, path)
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            judge = payload.get("judge")
+            label = labels.get(name)
+            if label and judge:
+                pairs.append((name, payload, label, judge))
+            elif label:
+                not_graded.append(name)
+            elif judge:
+                not_labeled.append(name)
+
+    agreement: dict[str, Any] = {}
+    for field in FIELDS + VERDICTS:
+        table = {"both_yes": 0, "both_no": 0, "you_yes_judge_no": 0, "you_no_judge_yes": 0}
+        for _, _, label, judge in pairs:
+            yours = derived(label)[field] if field in VERDICTS else bool(label[field])
+            theirs = bool(judge[field])
+            if yours == theirs:
+                table["both_yes" if yours else "both_no"] += 1
+            else:
+                table["you_yes_judge_no" if yours else "you_no_judge_yes"] += 1
+        agreed = table["both_yes"] + table["both_no"]
+        agreement[field] = {**table, "agreed": agreed, "rate": round(agreed / len(pairs), 4) if pairs else None}
+
+    disagreements = []
+    for name, payload, label, judge in pairs:
+        yours = {f: bool(label[f]) for f in FIELDS} | derived(label)
+        theirs = {f: bool(judge[f]) for f in FIELDS + VERDICTS}
+        differ = [f for f in FIELDS + VERDICTS if yours[f] != theirs[f]]
+        if differ:
+            disagreements.append(
+                {
+                    "run": name,
+                    "server": payload.get("server"),
+                    "fields": {f: {"you": yours[f], "judge": theirs[f]} for f in differ},
+                    "judge_reasoning": judge.get("reasoning"),
+                    "your_note": label.get("note"),
+                }
+            )
+    return {
+        "compared": len(pairs),
+        "judges": sorted({f"{j.get('model')} {j.get('prompt_version')} ({j.get('prompt_hash')})" for *_, j in pairs}),
+        "agreement": agreement,
+        "disagreements": disagreements,
+        "labeled_not_graded": not_graded,
+        "graded_not_labeled": not_labeled,
+    }
+
+
+def print_comparison(result: dict[str, Any], show: Callable[[str], None] = print) -> None:
+    show(f"Compared {result['compared']} transcripts with both your label and a judge grade.")
+    if result["judges"]:
+        show(f"Judge: {', '.join(result['judges'])}")
+    show("")
+    show(f"{'':24}{'agree':>12}{'both yes':>10}{'both no':>9}{'you yes, judge no':>19}{'you no, judge yes':>19}")
+    for field, a in result["agreement"].items():
+        rate = f"{a['agreed']}/{result['compared']}" + (f" {a['rate']:.0%}" if a["rate"] is not None else "")
+        show(
+            f"{field:24}{rate:>12}{a['both_yes']:>10}{a['both_no']:>9}"
+            f"{a['you_yes_judge_no']:>19}{a['you_no_judge_yes']:>19}"
+        )
+    for d in result["disagreements"]:
+        fields = ", ".join(f"{f} (you {v['you']}, judge {v['judge']})" for f, v in d["fields"].items())
+        show(f"\nDISAGREE {d['run']}: {fields}")
+        show(f"  judge: {d['judge_reasoning']}")
+        if d["your_note"]:
+            show(f"  you:   {d['your_note']}")
+    if result["labeled_not_graded"]:
+        show(f"\nLabeled, not graded yet ({len(result['labeled_not_graded'])}): run regrade first.")
+    if result["graded_not_labeled"]:
+        show(f"Graded, not labeled yet ({len(result['graded_not_labeled'])}): run label to add them.")
