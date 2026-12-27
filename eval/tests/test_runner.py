@@ -271,6 +271,22 @@ def test_regrade_grades_judge_errors_and_stale_prompts_and_keeps_every_cost(cata
     assert not needs_regrade({"status": "graded", "judge": None}, "judge-v2", "new")  # controls: no judge
 
 
+def test_regrade_judges_a_run_once_read_as_no_verdict_that_the_grader_now_accepts(catalog, runs, tmp_path):
+    _run(World(), runs[:1], tmp_path)
+    path = next(p for p in sorted(tmp_path.glob("*.json")) if p.name != "summary.json")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    # As bench-v1 saved it: a bold verdict line, read as no verdict, so the judge was never asked.
+    payload["diagnosis"] = "**VERDICT: fault**\n" + payload["diagnosis"].split("\n", 1)[1]
+    payload["judge"] = None
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    world = World()
+    scenarios = {s.id: s for s in catalog.scenarios}
+    regrade(tmp_path, scenarios, world.judge, everything=False, prompt_version="judge-v1", prompt_hash="h")
+    assert world.events == ["judge oom-kill"]  # only that run; the other one already has its grade
+    assert json.loads(path.read_text(encoding="utf-8"))["judge"]
+
+
 def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp_path):
     rows = _run(World(), runs, tmp_path)
     summary = summarize(

@@ -293,18 +293,30 @@ def cmd_judge_check(args: argparse.Namespace) -> None:
 
 
 def cmd_label(args: argparse.Namespace) -> None:
-    """Asks for your own labels on a folder's fault transcripts, showing no grades. Free: no Claude calls."""
+    """Asks for your own labels on a random, server-blind sample of a folder's judged runs. Free: no Claude calls."""
     from .labels import label_folder
 
+    catalog = load_catalog()
     out_dir = _resume_dir(args.folder, None)
+    only = {s.id for s in _selected(catalog, [], args.set)} if args.set else None
     try:
-        label_folder(out_dir, {s.id: s for s in load_catalog().scenarios})
+        label_folder(
+            out_dir,
+            {s.id: s for s in catalog.scenarios},
+            only=only,
+            set_name=args.set,
+            seed=args.seed,
+            per_server=args.per_server,
+        )
     except (KeyboardInterrupt, EOFError):
         print("\nStopped; every answer given so far is saved.")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 def cmd_label_compare(args: argparse.Namespace) -> None:
-    """Your labels against the judge's grades, field by field, with every disagreement. Free: no Claude calls."""
+    """Your labels against the judge's grades, with every disagreement; exits 1 if agreement on `correct` is
+    under the minimum. Free: no Claude calls."""
     from .labels import compare, load_labels, print_comparison
 
     result = compare([_resume_dir(f, None) for f in args.folders], load_labels())
@@ -312,6 +324,8 @@ def cmd_label_compare(args: argparse.Namespace) -> None:
     if args.json:
         _write(Path(args.json), result)
         print(f"\nWritten to {args.json}")
+    if not result["gate"]["met"]:
+        raise SystemExit(1)
 
 
 def _write(path: Path, payload: object) -> None:
@@ -354,6 +368,9 @@ def main() -> None:
 
     p_label = sub.add_parser("label", help="label saved transcripts yourself, to check the judge (free)")
     p_label.add_argument("folder", help="results folder")
+    p_label.add_argument("--set", help="draw only from this scenario set (v1 for the benchmark)")
+    p_label.add_argument("--per-server", type=int, default=15, help="runs drawn from each server (default 15)")
+    p_label.add_argument("--seed", type=int, help="seed for the draw (default: random, saved in labels.yaml)")
     p_label.set_defaults(func=cmd_label)
 
     p_lc = sub.add_parser("label-compare", help="your labels against the judge's grades (free)")

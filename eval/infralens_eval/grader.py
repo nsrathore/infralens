@@ -10,7 +10,9 @@ from typing import Any
 
 from .catalog import Scenario
 
-_VERDICT = re.compile(r"\AVERDICT:\s*(fault|no_fault)\s*$", re.IGNORECASE | re.MULTILINE)
+# The first line, optionally in Markdown bold ("**VERDICT: fault**" or "**VERDICT:** fault"). Bold was accepted
+# from 2026-12-27, after the bench-v1 runs: three of them (both servers) had been read as having no verdict.
+_VERDICT = re.compile(r"\A\**\s*VERDICT:\s*\**\s*(fault|no_fault)\s*\**\s*$", re.IGNORECASE | re.MULTILINE)
 _SECTION = re.compile(r"ROOT CAUSE:\s*(?P<body>.+?)(?=\n[A-Z][A-Z ]{2,}:|\Z)", re.DOTALL)
 
 
@@ -36,7 +38,7 @@ class Grade:
 
 
 def parse_verdict(diagnosis: str) -> str | None:
-    """'fault' or 'no_fault' when the answer's first line is exactly VERDICT: <one of them>; otherwise None."""
+    """'fault' or 'no_fault' when the answer's first line is VERDICT: <one of them>, bold or not; otherwise None."""
     match = _VERDICT.search(diagnosis.strip())
     return match.group(1).lower() if match else None
 

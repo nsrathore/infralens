@@ -365,7 +365,9 @@ def regrade(
     for path in saved_results(out_dir):
         payload = json.loads(path.read_text(encoding="utf-8"))
         has_transcript = "diagnosis" in payload and "messages" in payload
-        if has_transcript and (everything or needs_regrade(payload, prompt_version, prompt_hash)):
+        # Also: graded without the judge, but the current grader sends it there (e.g. the bold verdict rule).
+        unjudged = has_transcript and not payload.get("judge") and needs_judge(scenarios[payload["scenario"]], payload)
+        if has_transcript and (everything or unjudged or needs_regrade(payload, prompt_version, prompt_hash)):
             todo.append(path)
 
     if batch is None:

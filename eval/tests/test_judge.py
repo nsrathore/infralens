@@ -44,6 +44,9 @@ def test_the_judge_prompt_is_pinned_to_its_version():
         ("I looked around.\nVERDICT: no_fault", None),
         ("VERDICT: probably fine", None),
         ("VERDICT: fault, maybe", None),
+        ("**VERDICT: fault**\n**ROOT CAUSE:** x", "fault"),  # Markdown bold, accepted from 2026-12-27
+        ("**VERDICT:** no_fault\nROOT CAUSE: x", "no_fault"),
+        ("**VERDICT: fault, maybe**", None),
     ],
 )
 def test_verdict_must_be_the_first_line(diagnosis, verdict):
