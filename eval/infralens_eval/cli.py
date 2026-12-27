@@ -204,6 +204,9 @@ def cmd_regrade(args: argparse.Namespace) -> None:
     out_dir = _resume_dir(args.folder, None)
     price_for(JUDGE_MODEL, batch=args.batch)
     catalog = load_catalog()
+    if args.dry_run:
+        _print_plan(out_dir, {s.id: s for s in catalog.scenarios}, args, prompt_hash())
+        return
     rows = regrade(
         out_dir,
         {s.id: s for s in catalog.scenarios},
@@ -221,6 +224,32 @@ def cmd_regrade(args: argparse.Namespace) -> None:
     meta = {k: v for k, v in old.items() if k not in ("per_server", "judges_in_rows", "not_run", "cost_usd", "rows")}
     meta["judge"] = judge_version()
     summarize(out_dir, rows, meta, old.get("not_run"))
+
+
+def _print_plan(out_dir: Path, scenarios: dict[str, Scenario], args: argparse.Namespace, hash_: str) -> None:
+    """regrade --dry-run: the files and the estimate, no API call."""
+    from .runner import PENDING_BATCH, regrade_plan, regrade_todo
+
+    if (out_dir / PENDING_BATCH).exists():
+        print(f"{PENDING_BATCH} exists: regrade --batch would first collect that batch (already paid for).")
+    todo = regrade_todo(out_dir, scenarios, everything=args.all, prompt_version=JUDGE_PROMPT_VERSION, prompt_hash=hash_)
+    plan = regrade_plan(out_dir, scenarios, todo, batch=args.batch)
+    kind = "batch" if args.batch else "standard"
+    print(f"Dry run, nothing spent. regrade would rewrite {len(todo)} file(s) in {out_dir.name}:")
+    for f in plan["files"]:
+        if f["judge"]:
+            print(
+                f"  {f['file']}: judge call, ~${f['estimate_usd']:.3f} at the {kind} price "
+                f"(mean of {f['measured_from']} earlier calls on that server; highest ${f['max_seen_usd']:.3f})"
+            )
+        else:
+            print(f"  {f['file']}: keyword grade only, no judge call, $0")
+    print(
+        f"Estimate: ${plan['estimate_usd']:.2f} at the {kind} price "
+        f"(${plan['max_seen_usd']:.2f} if each cost as much as the dearest earlier call)."
+    )
+    if args.max_usd is not None:
+        print(f"--max-usd ${args.max_usd:.2f} is checked before each batch of {args.batch_size}.")
 
 
 def _selected(catalog: Any, ids: list[str], scenario_set: str | None) -> list[Scenario]:
@@ -371,6 +400,7 @@ def main() -> None:
     p_rg.add_argument(
         "--batch-size", type=int, default=20, help="transcripts per batch; --max-usd is checked between batches"
     )
+    p_rg.add_argument("--dry-run", action="store_true", help="list what would be graded and estimate it; free")
     p_rg.set_defaults(func=cmd_regrade)
 
     p_jc = sub.add_parser("judge-check", help="run the real judge on eval/judge_cases.yaml (costs a few cents)")

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .catalog import Scenario
-from .grader import grade, score
+from .grader import grade, score, tool_result_texts
 from .prices import BudgetExceeded
 
 # Statuses left out of the score. "investigated" and "judge_error" have a saved transcript: regrade them.
@@ -66,7 +66,7 @@ def grade_saved(scenario: Scenario, payload: dict[str, Any], judge_fn: Judge) ->
     """Grades a saved investigation in place and returns it. A judge failure becomes judge_error; the
     transcript and the investigation's cost stay, so regrade can try again."""
     transcript_cost = payload.get("investigator_cost_usd") or 0.0
-    keyword = grade(scenario, payload["diagnosis"], payload["tools_called"])
+    keyword = _keyword(scenario, payload)
     judgement = None
     payload |= {"keyword": asdict(keyword), "judge": None, "judge_error": None}
     if _judged(scenario, keyword.verdict):
@@ -100,8 +100,13 @@ def _judged(scenario: Scenario, verdict: str) -> bool:
     return scenario.kind != "control" and verdict == "fault"
 
 
+def _keyword(scenario: Scenario, payload: dict[str, Any]) -> Any:
+    results = tool_result_texts(payload.get("messages") or [])
+    return grade(scenario, payload["diagnosis"], payload["tools_called"], results)
+
+
 def needs_judge(scenario: Scenario, payload: dict[str, Any]) -> bool:
-    return _judged(scenario, grade(scenario, payload["diagnosis"], payload["tools_called"]).verdict)
+    return _judged(scenario, _keyword(scenario, payload).verdict)
 
 
 def _report(server: str, payload: dict[str, Any]) -> None:
@@ -323,6 +328,54 @@ def needs_regrade(payload: dict[str, Any], prompt_version: str, prompt_hash: str
     return bool(judge) and (judge.get("prompt_version"), judge.get("prompt_hash")) != (prompt_version, prompt_hash)
 
 
+def regrade_todo(
+    out_dir: Path, scenarios: dict[str, Scenario], *, everything: bool, prompt_version: str, prompt_hash: str
+) -> list[Path]:
+    """The files regrade rewrites: stale or ungraded ones (or all), and those graded without the judge that the
+    current grader sends there (e.g. after the bold verdict rule)."""
+    todo = []
+    for path in saved_results(out_dir):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if "diagnosis" not in payload or "messages" not in payload:
+            continue
+        unjudged = not payload.get("judge") and needs_judge(scenarios[payload["scenario"]], payload)
+        if everything or unjudged or needs_regrade(payload, prompt_version, prompt_hash):
+            todo.append(path)
+    return todo
+
+
+def regrade_plan(out_dir: Path, scenarios: dict[str, Scenario], todo: list[Path], *, batch: bool) -> dict[str, Any]:
+    """What regrade would do, with no API call: each file, whether it goes to the judge, and an estimate from
+    the judge calls already in the folder at the same price kind (batch or standard), from the same server when
+    it has any."""
+    measured: dict[str, list[float]] = {}
+    for path in saved_results(out_dir):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        judge = payload.get("judge") or {}
+        if judge.get("cost_usd") and bool(judge.get("batch")) == batch:
+            measured.setdefault(payload["server"], []).append(judge["cost_usd"])
+    files = []
+    for path in todo:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        to_judge = needs_judge(scenarios[payload["scenario"]], payload)
+        costs = measured.get(payload["server"]) or [c for cs in measured.values() for c in cs]  # else any server
+        files.append(
+            {
+                "file": path.name,
+                "judge": to_judge,
+                "estimate_usd": round(sum(costs) / len(costs), 4) if to_judge and costs else 0.0,
+                "max_seen_usd": round(max(costs), 4) if to_judge and costs else 0.0,
+                "measured_from": len(costs),
+            }
+        )
+    return {
+        "batch": batch,
+        "files": files,
+        "estimate_usd": round(sum(f["estimate_usd"] for f in files), 4),
+        "max_seen_usd": round(sum(f["max_seen_usd"] for f in files), 4),
+    }
+
+
 PENDING_BATCH = "judge-batch-pending.json"  # a submitted judge batch whose results are not written yet
 
 
@@ -361,14 +414,9 @@ def regrade(
         spent += _grade_batch(paths, pending["ids"], batch.collect(pending["batch_id"]), scenarios, judge_version)
         pending_file.unlink()
 
-    todo = []
-    for path in saved_results(out_dir):
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        has_transcript = "diagnosis" in payload and "messages" in payload
-        # Also: graded without the judge, but the current grader sends it there (e.g. the bold verdict rule).
-        unjudged = has_transcript and not payload.get("judge") and needs_judge(scenarios[payload["scenario"]], payload)
-        if has_transcript and (everything or unjudged or needs_regrade(payload, prompt_version, prompt_hash)):
-            todo.append(path)
+    todo = regrade_todo(
+        out_dir, scenarios, everything=everything, prompt_version=prompt_version, prompt_hash=prompt_hash
+    )
 
     if batch is None:
         for path in todo:

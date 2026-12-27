@@ -12,7 +12,16 @@ from infralens_eval.catalog import load_catalog
 from infralens_eval.judge import Judgement
 from infralens_eval.prices import BudgetExceeded
 from infralens_eval.ready import ReadyResult
-from infralens_eval.runner import PENDING_BATCH, needs_regrade, regrade, run_all, spent_usd, summarize
+from infralens_eval.runner import (
+    PENDING_BATCH,
+    needs_regrade,
+    regrade,
+    regrade_plan,
+    regrade_todo,
+    run_all,
+    spent_usd,
+    summarize,
+)
 
 T0 = datetime(2026, 12, 17, 5, 0, tzinfo=UTC)
 GOOD = {
@@ -285,6 +294,29 @@ def test_regrade_judges_a_run_once_read_as_no_verdict_that_the_grader_now_accept
     regrade(tmp_path, scenarios, world.judge, everything=False, prompt_version="judge-v1", prompt_hash="h")
     assert world.events == ["judge oom-kill"]  # only that run; the other one already has its grade
     assert json.loads(path.read_text(encoding="utf-8"))["judge"]
+
+
+def test_regrade_dry_run_lists_the_files_and_estimates_from_earlier_judge_calls(catalog, runs, tmp_path):
+    _run(World(), runs[:1], tmp_path)
+    paths = [p for p in sorted(tmp_path.glob("*.json")) if p.name != "summary.json"]
+    for path in paths:  # as if both were judged in a batch
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["judge"] = (payload["judge"] or {}) | {"cost_usd": 0.04, "batch": True}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    bold = paths[0]
+    payload = json.loads(bold.read_text(encoding="utf-8"))
+    payload["diagnosis"] = "**VERDICT: fault**\n" + payload["diagnosis"].split("\n", 1)[1]
+    payload["judge"] = None
+    bold.write_text(json.dumps(payload), encoding="utf-8")
+
+    scenarios = {s.id: s for s in catalog.scenarios}
+    todo = regrade_todo(tmp_path, scenarios, everything=False, prompt_version="judge-v1", prompt_hash="h")
+    assert todo == [bold]
+    plan = regrade_plan(tmp_path, scenarios, todo, batch=True)
+    assert plan["files"] == [
+        {"file": bold.name, "judge": True, "estimate_usd": 0.04, "max_seen_usd": 0.04, "measured_from": 1}
+    ]
+    assert regrade_plan(tmp_path, scenarios, todo, batch=False)["estimate_usd"] == 0.0  # no standard calls seen
 
 
 def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp_path):
