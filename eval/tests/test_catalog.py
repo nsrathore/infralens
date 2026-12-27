@@ -141,12 +141,17 @@ V1_EXCLUDED = {
 }
 
 
-def test_set_v1_is_exactly_the_17_scored_scenarios_and_v1_excluded_the_other_six():
+V1_INVALID = {"poison-message-no-dlq"}
+
+
+def test_set_v1_is_the_16_scored_scenarios_v1_excluded_the_six_and_v1_invalid_the_broken_one():
     catalog = load_catalog()
     v1 = {s.id for s in catalog.named_set("v1")}
     excluded = {s.id for s in catalog.named_set("v1-excluded")}
-    assert len(v1) == 17 and excluded == V1_EXCLUDED
-    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED  # together: the whole catalog, no overlap
+    invalid = {s.id for s in catalog.named_set("v1-invalid")}
+    assert len(v1) == 16 and excluded == V1_EXCLUDED and invalid == V1_INVALID
+    # together: the whole catalog, no overlap
+    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED - V1_INVALID
     assert {"control-healthy", "control-client-400s", "log-prompt-injection"} <= v1
 
 
