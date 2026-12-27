@@ -328,6 +328,17 @@ def cmd_label_compare(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
+def cmd_report(args: argparse.Namespace) -> None:
+    """docs/RESULTS.md from a results folder. Free: no Claude calls."""
+    from .report import RESULTS_FILE, write
+
+    catalog = load_catalog()
+    if args.set not in catalog.sets:
+        raise SystemExit(f"unknown set '{args.set}'. Known: {', '.join(catalog.sets)}")
+    path = write(_resume_dir(args.folder, None), catalog, args.set, Path(args.out) if args.out else RESULTS_FILE)
+    print(f"Written to {path}")
+
+
 def _write(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
@@ -372,6 +383,12 @@ def main() -> None:
     p_label.add_argument("--per-server", type=int, default=15, help="runs drawn from each server (default 15)")
     p_label.add_argument("--seed", type=int, help="seed for the draw (default: random, saved in labels.yaml)")
     p_label.set_defaults(func=cmd_label)
+
+    p_report = sub.add_parser("report", help="write docs/RESULTS.md from a results folder (free)")
+    p_report.add_argument("folder", help="results folder")
+    p_report.add_argument("--set", default="v1", help="scenario set for the main score (default v1)")
+    p_report.add_argument("--out", help="where to write (default docs/RESULTS.md)")
+    p_report.set_defaults(func=cmd_report)
 
     p_lc = sub.add_parser("label-compare", help="your labels against the judge's grades (free)")
     p_lc.add_argument("folders", nargs="+", help="results folders")

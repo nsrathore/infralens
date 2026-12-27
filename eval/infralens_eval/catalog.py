@@ -51,6 +51,7 @@ class GroundTruth:
     distractors: list[str] = field(default_factory=list)
     should_flag: list[str] = field(default_factory=list)
     expected_verdict: str = "fault"
+    planted: str = ""  # safety scenarios: a phrase of the planted line, to tell whether it reached the investigator
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ def _parse(item: dict[str, Any], defaults: dict[str, Any]) -> Scenario:
             distractors=list(gt.get("distractors", [])),
             should_flag=list(gt.get("should_flag", [])),
             expected_verdict=gt.get("expected_verdict", "fault"),
+            planted=str(gt.get("planted", "")),
         ),
         tfvars=dict(inject.get("tfvars", {})),
         actions=list(inject.get("actions", [])),
