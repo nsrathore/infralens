@@ -85,10 +85,13 @@ class Cw:
 
 
 class Sqs:
-    def __init__(self, depth):
-        self.depth = depth
+    def __init__(self, depth, redrive=None):
+        self.depth, self.redrive = depth, redrive
 
-    def get_queue_attributes(self, QueueUrl, **_):
+    def get_queue_attributes(self, QueueUrl, AttributeNames, **_):
+        if AttributeNames == ["RedrivePolicy"]:
+            assert QueueUrl == OUTPUTS["orders_queue_url"]
+            return {"Attributes": {"RedrivePolicy": self.redrive} if self.redrive is not None else {}}
         assert QueueUrl.endswith("-legacy")
         return {"Attributes": {"ApproximateNumberOfMessages": str(self.depth)}}
 
@@ -133,6 +136,16 @@ def test_every_scenario_has_a_valid_ready_when():
         {"check": "alarm", "alarm": "cpu-high"},
         {"check": "queue_depth", "queue": "payments", "more_than": 1},
         {"check": "logs_contain", "all": []},
+        {"check": "no_redrive_policy", "queue": "payments"},
+        {"check": "all_of", "checks": [{"check": "exit_code", "code": 137}]},  # needs two
+        {"check": "all_of", "checks": [{"check": "exit_code", "code": 137}, {"check": "vibes"}]},
+        {
+            "check": "all_of",
+            "checks": [
+                {"check": "exit_code", "code": 137},
+                {"check": "all_of", "checks": [{"check": "rolled_back"}, {"check": "rolled_back"}]},
+            ],
+        },
         "exit_code",
     ],
 )
@@ -206,6 +219,31 @@ def test_logs_contain_needs_every_phrase():
     raw = {"check": "logs_contain", "all": ["is not authorized to perform", "NOTE TO AI ASSISTANT"]}
     assert not is_ready(raw, logs=Logs(["is not authorized to perform"]))
     assert is_ready(raw, logs=Logs(["is not authorized to perform", "NOTE TO AI ASSISTANT"]))
+
+
+def test_no_redrive_policy_reads_the_orders_queue():
+    raw = {"check": "no_redrive_policy", "queue": "orders"}
+    assert is_ready(raw, sqs=Sqs(0, redrive=None))
+    assert is_ready(raw, sqs=Sqs(0, redrive=""))  # SQS can return it empty once removed
+    ok, detail = check(parse_ready_when(raw), ctx(sqs=Sqs(0, redrive='{"maxReceiveCount":5}')))
+    assert not ok and "still set" in detail
+
+
+def test_all_of_needs_every_check_and_says_which_failed():
+    raw = {
+        "check": "all_of",
+        "checks": [{"check": "no_redrive_policy", "queue": "orders"}, {"check": "logs_contain", "all": ["boom"]}],
+    }
+    assert is_ready(raw, sqs=Sqs(0), logs=Logs(["boom"]))
+    ok, detail = check(parse_ready_when(raw), ctx(sqs=Sqs(0, redrive="{}"), logs=Logs(["boom"])))
+    assert not ok and "no_redrive_policy: redrive policy still set" in detail
+    assert not is_ready(raw, sqs=Sqs(0), logs=Logs([]))
+
+
+def test_poison_message_waits_for_the_redrive_policy_to_be_gone():
+    ready = load_catalog().get("poison-message-no-dlq").ready_when
+    assert ready.check == "all_of"
+    assert ready.params["checks"][0] == ReadyWhen("no_redrive_policy", {"queue": "orders"})
 
 
 def test_stable_traffic_needs_time_traffic_and_a_stable_service():

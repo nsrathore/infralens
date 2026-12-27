@@ -27,6 +27,8 @@ CHECKS: dict[str, dict[str, type]] = {
     "queue_depth": {"queue": str, "more_than": int},  # visible messages in orders, dlq or legacy
     "logs_contain": {"all": list},  # every phrase appears in the app's logs since injection
     "stable_traffic": {"minutes": int},  # service stable and the load has run this long
+    "no_redrive_policy": {"queue": str},  # the queue has no RedrivePolicy (orders, dlq or legacy)
+    "all_of": {"checks": list},  # every one of the listed checks holds
 }
 
 Check = tuple[bool, str]
@@ -60,6 +62,15 @@ def parse_ready_when(raw: Any) -> ReadyWhen:
         raise ReadyWhenError(f"unknown queue {params['queue']!r}. Known: {', '.join(QUEUES)}")
     if name == "logs_contain" and not (params["all"] and all(isinstance(p, str) and p for p in params["all"])):
         raise ReadyWhenError("logs_contain.all must be a non-empty list of phrases")
+    if name == "no_redrive_policy" and params["queue"] not in QUEUES:
+        raise ReadyWhenError(f"unknown queue {params['queue']!r}. Known: {', '.join(QUEUES)}")
+    if name == "all_of":
+        if len(params["checks"]) < 2:
+            raise ReadyWhenError("all_of.checks needs at least two checks")
+        subs = [parse_ready_when(sub) for sub in params["checks"]]
+        if any(sub.check == "all_of" for sub in subs):
+            raise ReadyWhenError("all_of cannot contain all_of")
+        return ReadyWhen(name, {"checks": subs})
     return ReadyWhen(name, params)
 
 
@@ -99,6 +110,9 @@ def wait_until_ready(
 
 
 def check(condition: ReadyWhen, ctx: ReadyContext) -> Check:
+    if condition.check == "all_of":
+        results = [(sub.check, *check(sub, ctx)) for sub in condition.params["checks"]]
+        return all(ok for _, ok, _ in results), "; ".join(f"{name}: {detail}" for name, _, detail in results)
     return _CHECKERS[condition.check](ctx, **condition.params)
 
 
@@ -242,6 +256,17 @@ def logs_contain(ctx: ReadyContext, all: list[str]) -> Check:  # noqa: A002 - mi
     return not missing, f"phrases not yet in the logs: {missing}" if missing else "all phrases found"
 
 
+def redrive_policy(sqs: Any, queue_url: str) -> str | None:
+    """The queue's RedrivePolicy, or None when it has none (SQS leaves the attribute out, or returns it empty)."""
+    attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["RedrivePolicy"]).get("Attributes", {})
+    return attrs.get("RedrivePolicy") or None
+
+
+def no_redrive_policy(ctx: ReadyContext, queue: str) -> Check:
+    policy = redrive_policy(ctx.clients["sqs"], ctx.outputs[QUEUES[queue]])
+    return policy is None, "no redrive policy" if policy is None else f"redrive policy still set: {policy}"
+
+
 def stable_traffic(ctx: ReadyContext, minutes: int) -> Check:
     from .inject import service_stable  # inject imports the catalog, which imports this module
 
@@ -261,6 +286,7 @@ _CHECKERS: dict[str, Callable[..., Check]] = {
     "cpu_above": cpu_above,
     "queue_depth": queue_depth,
     "logs_contain": logs_contain,
+    "no_redrive_policy": no_redrive_policy,
     "stable_traffic": stable_traffic,
 }
-assert set(_CHECKERS) == set(CHECKS)
+assert set(_CHECKERS) == set(CHECKS) - {"all_of"}  # all_of is handled in check()

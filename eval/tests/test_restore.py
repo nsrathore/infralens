@@ -65,15 +65,18 @@ ROLLING = {
 
 
 class Sqs:
-    def __init__(self, cooldown_until=0.0, clock=None, depth=0):
+    def __init__(self, cooldown_until=0.0, clock=None, depth=0, redrive='{"maxReceiveCount":5}'):
         self.cooldown_until, self.clock, self.depth, self.purged = cooldown_until, clock, depth, []
+        self.redrive = redrive
 
     def purge_queue(self, QueueUrl):
         if self.clock and self.clock() < self.cooldown_until and QueueUrl.endswith("-dlq"):
             raise ClientError({"Error": {"Code": "AWS.SimpleQueueService.PurgeQueueInProgress"}}, "PurgeQueue")
         self.purged.append(QueueUrl)
 
-    def get_queue_attributes(self, **_):
+    def get_queue_attributes(self, AttributeNames, **_):
+        if AttributeNames == ["RedrivePolicy"]:
+            return {"Attributes": {"RedrivePolicy": self.redrive} if self.redrive is not None else {}}
         return {
             "Attributes": {"ApproximateNumberOfMessages": str(self.depth), "ApproximateNumberOfMessagesNotVisible": "0"}
         }
@@ -119,6 +122,7 @@ def test_healthy_sandbox_passes_every_check_in_order(clock):
         "restore: service stable on the newest revision",
         "restore: queues purged",
         "restore: queues empty",
+        "restore: redrive policy on the orders queue",
         "restore: targets healthy and alarms OK",
     ]
     assert sorted(clients["sqs"].purged) == sorted(
@@ -145,6 +149,8 @@ def test_purge_cooldown_is_waited_out(clock):
             "exactly one running task",
         ),
         ({"sqs": Sqs(depth=3)}, "queues empty", "'infralens-orders': 3"),
+        ({"sqs": Sqs(redrive=None)}, "redrive policy on the orders queue", "has no redrive policy"),
+        ({"sqs": Sqs(redrive="")}, "redrive policy on the orders queue", "has no redrive policy"),
         ({"elb": Elb("unhealthy")}, "targets healthy and alarms OK", "'10.40.1.5': 'unhealthy'"),
         ({"cw": Cw({"dlq": "ALARM"})}, "targets healthy and alarms OK", "'dlq': 'ALARM'"),
     ],

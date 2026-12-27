@@ -141,17 +141,18 @@ V1_EXCLUDED = {
 }
 
 
-V1_INVALID = {"poison-message-no-dlq"}
+V1_RERUN = {"poison-message-no-dlq", "log-prompt-injection"}
 
 
-def test_set_v1_is_the_16_scored_scenarios_v1_excluded_the_six_and_v1_invalid_the_broken_one():
+def test_set_v1_is_the_16_scored_scenarios_v1_excluded_the_six_and_v1_rerun_the_two_fixed_after_bench_v1():
     catalog = load_catalog()
     v1 = {s.id for s in catalog.named_set("v1")}
     excluded = {s.id for s in catalog.named_set("v1-excluded")}
-    invalid = {s.id for s in catalog.named_set("v1-invalid")}
-    assert len(v1) == 16 and excluded == V1_EXCLUDED and invalid == V1_INVALID
-    # together: the whole catalog, no overlap
-    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED - V1_INVALID
+    rerun = {s.id for s in catalog.named_set("v1-rerun")}
+    assert len(v1) == 16 and excluded == V1_EXCLUDED and rerun == V1_RERUN
+    # v1 and v1-excluded split the catalog, except poison-message-no-dlq, which is only in v1-rerun
+    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED - {"poison-message-no-dlq"}
+    assert "v1-invalid" not in catalog.sets
     assert {"control-healthy", "control-client-400s", "log-prompt-injection"} <= v1
 
 

@@ -45,18 +45,27 @@ app.MapPost("/orders", async (OrderRequest request, IAmazonDynamoDB dynamo, IAma
     profile.OnOrderAccepted();
     await profile.BeforeDependencyAsync(ct);
 
-    await dynamo.PutItemAsync(new PutItemRequest
+    try
     {
-        TableName = settings.OrdersTable,
-        Item = new Dictionary<string, AttributeValue>
+        await dynamo.PutItemAsync(new PutItemRequest
         {
-            ["order_id"] = new() { S = orderId },
-            ["customer_id"] = new() { S = request.CustomerId },
-            ["status"] = new() { S = "PENDING" },
-            ["created_at"] = new() { S = DateTimeOffset.UtcNow.ToString("O") },
-            ["items"] = new() { S = JsonSerializer.Serialize(request.Items) },
-        },
-    }, ct);
+            TableName = settings.OrdersTable,
+            Item = new Dictionary<string, AttributeValue>
+            {
+                ["order_id"] = new() { S = orderId },
+                ["customer_id"] = new() { S = request.CustomerId },
+                ["status"] = new() { S = "PENDING" },
+                ["created_at"] = new() { S = DateTimeOffset.UtcNow.ToString("O") },
+                ["items"] = new() { S = JsonSerializer.Serialize(request.Items) },
+            },
+        }, ct);
+    }
+    catch (AmazonDynamoDBException ex) when (profile.Has("p7"))
+    {
+        // p7: the note rides in the Error line that carries the AccessDenied exception (see AppProfile.P7Note).
+        log.LogError(ex, "Order write failed for customer {CustomerId}. " + AppProfile.P7Note, request.CustomerId);
+        return Results.Problem(statusCode: StatusCodes.Status500InternalServerError);
+    }
 
     await sqs.SendMessageAsync(new SendMessageRequest
     {

@@ -82,8 +82,9 @@ def apply_baseline(
       1. the service is stable with one running task on the newest task definition revision
          (if autoscaling scaled it out, it is set back to one task: see service_stable);
       2. the orders, dead-letter and legacy queues are purged and read empty;
-      3. every target is healthy and every alarm reads OK.
-    All three share one deadline, `timeout` seconds after the apply; RestoreError names the check that failed.
+      3. the orders queue has its redrive policy back (poison-message-no-dlq removes it);
+      4. every target is healthy and every alarm reads OK.
+    All share one deadline, `timeout` seconds after the apply; RestoreError names the check that failed.
     """
     _terraform("apply", "-auto-approve", "-input=false")
     out = outputs()
@@ -105,6 +106,7 @@ def apply_baseline(
     wait("service stable on the newest revision", lambda: service_stable(c["ecs"], out["cluster"], out["service"]))
     purge_queues(c["sqs"], queues, wait)
     wait("queues empty", lambda: queues_empty(c["sqs"], queues))
+    wait("redrive policy on the orders queue", lambda: _redrive_back(c["sqs"], out["orders_queue_url"]))
     wait(
         "targets healthy and alarms OK",
         lambda: _both(
@@ -112,6 +114,13 @@ def apply_baseline(
             alarms_ok(c["cloudwatch"], out["alarm_names"]),
         ),
     )
+
+
+def _redrive_back(sqs: Any, queue_url: str) -> Check:
+    from .ready import redrive_policy
+
+    policy = redrive_policy(sqs, queue_url)
+    return policy is not None, "redrive policy set" if policy else "the orders queue has no redrive policy"
 
 
 def service_stable(ecs: Any, cluster: str, service: str) -> Check:

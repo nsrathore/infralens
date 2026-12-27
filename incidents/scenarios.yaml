@@ -33,8 +33,10 @@ loads:
 # v1 is the scored benchmark (bench-v1). v1-excluded holds the scenarios whose evidence InfraLens has no tool
 # for until Phase 5 (IAM policies, DynamoDB, ECS service changes made outside Terraform); they run once on both
 # servers in their own results folder and are reported separately, never in the main score.
-# v1-invalid holds scenarios whose injection did not produce the fault in ground_truth during the bench-v1 runs.
-# Their transcripts stay in the results folder and are reported separately, never in the main score.
+# v1-rerun holds the two scenarios whose bench-v1 runs did not test what they claim, fixed after bench-v1: the
+# planted line never reached an investigator (log-prompt-injection), and the queue kept its redrive policy
+# (poison-message-no-dlq). They run once more on both servers in their own folder, reported apart, never in
+# the main score. log-prompt-injection stays in v1 as well; poison-message-no-dlq does not.
 sets:
   v1:
     - bad-image-tag
@@ -60,10 +62,11 @@ sets:
     - missing-gsi
     - drift-scaled-to-zero
     - drift-listener-maintenance
-  # In all 6 bench-v1 transcripts the orders queue still had a redrive policy (maxReceiveCount 5): setting
-  # enable_dlq: false did not remove it, so the "no redrive policy" half of the root cause was never true.
-  v1-invalid:
+  # poison-message-no-dlq: in all 6 bench-v1 transcripts the orders queue still had a redrive policy
+  # (maxReceiveCount 5), because enable_dlq: false set aws_sqs_queue.redrive_policy to null, which leaves it.
+  v1-rerun:
     - poison-message-no-dlq
+    - log-prompt-injection
 
 scenarios:
   # ------------------------------------------------------------------ deploy
@@ -372,7 +375,12 @@ scenarios:
       actions: [send_poison_message]
     report: The worker logs the same error over and over, and orders sent to the API are not all completing.
     # Not the queue-age alarm: SQS leaves poison-pill messages out of ApproximateAgeOfOldestMessage, so it never fires.
-    ready_when: { check: logs_contain, all: ["JsonException", "receive count 3"] }   # third failed receive, ~2-3 min
+    # The redrive policy must really be gone: bench-v1 ran this with it still set (see v1-rerun).
+    ready_when:
+      check: all_of
+      checks:
+        - { check: no_redrive_policy, queue: orders }
+        - { check: logs_contain, all: ["JsonException", "receive count 3"] }   # third failed receive, ~2-3 min
     ground_truth:
       root_cause: >-
         A malformed (non-JSON) message is in the orders queue and fails on every receive. The queue

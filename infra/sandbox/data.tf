@@ -41,10 +41,18 @@ resource "aws_sqs_queue" "orders" {
   name                       = "infralens-orders"
   visibility_timeout_seconds = var.queue_visibility_timeout
   receive_wait_time_seconds  = 20
-  redrive_policy = var.enable_dlq ? jsonencode({
+}
+
+# A separate resource, not aws_sqs_queue.redrive_policy: that argument is Optional+Computed, so setting it to null
+# leaves the old policy on the queue (bench-v1's poison-message-no-dlq ran with one). Destroying this resource
+# sends SetQueueAttributes with an empty RedrivePolicy, and restore (enable_dlq = true) puts it back.
+resource "aws_sqs_queue_redrive_policy" "orders" {
+  count     = var.enable_dlq ? 1 : 0
+  queue_url = aws_sqs_queue.orders.id
+  redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.orders_dlq.arn
     maxReceiveCount     = var.max_receive_count
-  }) : null
+  })
 }
 
 # Nothing consumes this queue. Incident wrong-queue-url points the API at it.
