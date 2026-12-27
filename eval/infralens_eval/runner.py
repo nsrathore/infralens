@@ -348,12 +348,21 @@ def regrade_plan(out_dir: Path, scenarios: dict[str, Scenario], todo: list[Path]
     """What regrade would do, with no API call: each file, whether it goes to the judge, and an estimate from
     the judge calls already in the folder at the same price kind (batch or standard), from the same server when
     it has any."""
-    measured: dict[str, list[float]] = {}
-    for path in saved_results(out_dir):
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        judge = payload.get("judge") or {}
-        if judge.get("cost_usd") and bool(judge.get("batch")) == batch:
-            measured.setdefault(payload["server"], []).append(judge["cost_usd"])
+
+    def judge_costs(folders: list[Path]) -> dict[str, list[float]]:
+        found: dict[str, list[float]] = {}
+        for folder in folders:
+            for path in saved_results(folder):
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                judge = payload.get("judge") or {}
+                if judge.get("cost_usd") and bool(judge.get("batch")) == batch:
+                    found.setdefault(payload["server"], []).append(judge["cost_usd"])
+        return found
+
+    measured, source = judge_costs([out_dir]), "this folder"
+    if not measured:  # a new folder: estimate from the judge calls in the other results folders
+        siblings = sorted(p for p in out_dir.parent.iterdir() if p.is_dir() and p != out_dir)
+        measured, source = judge_costs(siblings), "other results folders"
     files = []
     for path in todo:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -370,6 +379,7 @@ def regrade_plan(out_dir: Path, scenarios: dict[str, Scenario], todo: list[Path]
         )
     return {
         "batch": batch,
+        "source": source if measured else None,
         "files": files,
         "estimate_usd": round(sum(f["estimate_usd"] for f in files), 4),
         "max_seen_usd": round(sum(f["max_seen_usd"] for f in files), 4),

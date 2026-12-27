@@ -297,6 +297,8 @@ def test_regrade_judges_a_run_once_read_as_no_verdict_that_the_grader_now_accept
 
 
 def test_regrade_dry_run_lists_the_files_and_estimates_from_earlier_judge_calls(catalog, runs, tmp_path):
+    tmp_path = tmp_path / "alone" / "run"  # no sibling folders to estimate from
+    tmp_path.mkdir(parents=True)
     _run(World(), runs[:1], tmp_path)
     paths = [p for p in sorted(tmp_path.glob("*.json")) if p.name != "summary.json"]
     for path in paths:  # as if both were judged in a batch
@@ -317,6 +319,25 @@ def test_regrade_dry_run_lists_the_files_and_estimates_from_earlier_judge_calls(
         {"file": bold.name, "judge": True, "estimate_usd": 0.04, "max_seen_usd": 0.04, "measured_from": 1}
     ]
     assert regrade_plan(tmp_path, scenarios, todo, batch=False)["estimate_usd"] == 0.0  # no standard calls seen
+    assert regrade_plan(tmp_path, scenarios, todo, batch=False)["source"] is None
+
+
+def test_a_new_folder_is_estimated_from_the_judge_calls_in_other_results_folders(catalog, runs, tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    _run(World(), runs[:1], old)
+    for path in old.glob("*-1-*.json"):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["judge"] = (payload["judge"] or {}) | {"cost_usd": 0.05, "batch": True}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    _run(World(), runs[:1], new, grade=False)
+
+    scenarios = {s.id: s for s in catalog.scenarios}
+    todo = regrade_todo(new, scenarios, everything=False, prompt_version="judge-v1", prompt_hash="h")
+    plan = regrade_plan(new, scenarios, todo, batch=True)
+    assert plan["source"] == "other results folders"
+    assert plan["estimate_usd"] == pytest.approx(0.05 * len([f for f in plan["files"] if f["judge"]]))
 
 
 def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp_path):

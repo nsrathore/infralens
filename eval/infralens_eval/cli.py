@@ -240,10 +240,13 @@ def _print_plan(out_dir: Path, scenarios: dict[str, Scenario], args: argparse.Na
         if f["judge"]:
             print(
                 f"  {f['file']}: judge call, ~${f['estimate_usd']:.3f} at the {kind} price "
-                f"(mean of {f['measured_from']} earlier calls on that server; highest ${f['max_seen_usd']:.3f})"
+                f"(mean of {f['measured_from']} earlier calls on that server in {plan['source']}; "
+                f"highest ${f['max_seen_usd']:.3f})"
             )
         else:
             print(f"  {f['file']}: keyword grade only, no judge call, $0")
+    if plan["source"] is None and any(f["judge"] for f in plan["files"]):
+        print(f"No earlier {kind} judge calls in any results folder: no estimate. Do not read $0 as free.")
     print(
         f"Estimate: ${plan['estimate_usd']:.2f} at the {kind} price "
         f"(${plan['max_seen_usd']:.2f} if each cost as much as the dearest earlier call)."
