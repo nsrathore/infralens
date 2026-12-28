@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 READY_POLL_SECONDS = 15
+STOP_REASON_CHARS = 300  # of each stopped task's reason, kept in the ready detail saved with every run
 ALARMS = {"alb-5xx", "target-5xx", "unhealthy-targets", "dlq-depth", "queue-age"}  # suffixes of outputs.alarm_names
 QUEUES = {"orders": "orders_queue_url", "dlq": "orders_dlq_url", "legacy": "legacy_queue_url"}
 ROLES = {"execution": "execution_role_arn"}  # role_denied names -> terraform outputs
@@ -170,7 +171,8 @@ def _revision(arn: str) -> str:
 def stopped_tasks(ctx: ReadyContext, count: int) -> Check:
     newest = _newest_revision(ctx, _service(ctx))
     stopped = [t for t in _stopped_since_injection(ctx) if t["taskDefinitionArn"] == newest]
-    reasons = sorted({t.get("stoppedReason", "")[:80] for t in stopped})
+    # 300 characters: enough to tell a network timeout from an access error after "unable to pull ... auth:"
+    reasons = sorted({t.get("stoppedReason", "")[:STOP_REASON_CHARS] for t in stopped})
     return len(stopped) >= count, f"{len(stopped)} of {count} tasks from {_revision(newest)} stopped; reasons {reasons}"
 
 

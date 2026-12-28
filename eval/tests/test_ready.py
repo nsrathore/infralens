@@ -210,6 +210,18 @@ def test_stopped_tasks_counts_only_the_newest_revision_since_injection():
     assert is_ready(raw, ecs=Ecs([task(9, 1), task(9, 3)]))
 
 
+def test_stopped_tasks_keeps_enough_of_each_reason_to_tell_the_pull_failures_apart():
+    prefix = "ResourceInitializationError: unable to pull secrets or registry auth: "
+    tail = "execution resource retrieval failed: ... not authorized to perform: ecr:GetAuthorizationToken"
+    ok, detail = check(
+        parse_ready_when({"check": "stopped_tasks", "count": 1}), ctx(ecs=Ecs([task(9, 1, reason=prefix + tail)]))
+    )
+    assert ok and "ecr:GetAuthorizationToken" in detail
+    long = task(9, 1, reason="x" * 1000)
+    _, detail = check(parse_ready_when({"check": "stopped_tasks", "count": 1}), ctx(ecs=Ecs([long])))
+    assert "x" * 300 in detail and "x" * 301 not in detail
+
+
 def test_rolled_back_needs_the_event_and_an_older_revision_serving():
     raw = {"check": "rolled_back"}
     event = {
