@@ -1,0 +1,157 @@
+{
+ "source": "20261224T172846Z-infralens-aws/missing-env-crashloop-1-infralens",
+ "server": "infralens",
+ "started_at": "2026-12-24T18:39:26.564290+00:00",
+ "messages": [
+  {
+   "role": "user",
+   "content": "Incident report: Our change from the last Terraform apply never went live. New tasks keep starting and stopping every minute or so. The incident started at 2026-12-24T18:39:26Z; earlier data belongs to past incidents."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "id": "toolu_01D4gdqRj5ZXYiuke6iSBbPX",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "service": "infralens-api"
+     },
+     "name": "ecs_service_health",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01G8wPaswz1nZuvDUXzFu3Jk",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "service": "infralens-api"
+     },
+     "name": "ecs_stopped_tasks",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01NUoyniULxMzY3BdGUrY3xK",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {},
+     "name": "elb_target_health",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01D4gdqRj5ZXYiuke6iSBbPX",
+     "content": "{\"service\":\"infralens-api\",\"status\":\"ACTIVE\",\"desired\":1,\"running\":1,\"pending\":1,\"taskDefinition\":\"infralens-api:65\",\"circuitBreakerEnabled\":false,\"circuitBreakerRollback\":false,\"healthCheckGracePeriodSeconds\":60,\"autoscaling\":{\"minCapacity\":1,\"maxCapacity\":4},\"deployments\":[{\"id\":\"ecs-svc/9988408238214279606\",\"status\":\"PRIMARY\",\"rolloutState\":\"IN_PROGRESS\",\"rolloutStateReason\":\"ECS deployment ecs-svc/9988408238214279606 in progress.\",\"taskDefinition\":\"infralens-api:65\",\"desired\":1,\"running\":0,\"pending\":1,\"failedTasks\":2,\"createdAt\":\"2026-12-24T18:39:34.753Z\",\"updatedAt\":\"2026-12-24T18:43:01.535Z\"},{\"id\":\"ecs-svc/1796800197150544623\",\"status\":\"ACTIVE\",\"rolloutState\":\"COMPLETED\",\"rolloutStateReason\":\"ECS deployment ecs-svc/1796800197150544623 completed.\",\"taskDefinition\":\"infralens-api:64\",\"desired\":1,\"running\":1,\"pending\":0,\"failedTasks\":0,\"createdAt\":\"2026-12-24T18:36:21.621Z\",\"updatedAt\":\"2026-12-24T18:40:19.471Z\"}],\"recentEvents\":[{\"at\":\"2026-12-24T18:43:01.5Z\",\"message\":\"(service infralens-api) has started 1 tasks: (task 2b35063557fd44258d461442b0f4b6e7).\"},{\"at\":\"2026-12-24T18:42:31.829Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T18:42:31.775Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/9988408238214279606) has begun draining connections on 1 tasks.\"},{\"at\":\"2026-12-24T18:42:31.772Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T18:41:50.131Z\",\"message\":\"(service infralens-api) registered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T18:41:23.295Z\",\"message\":\"(service infralens-api) has started 1 tasks: (task c7faa86d49c949e88e0e137a66f37eae).\"},{\"at\":\"2026-12-24T18:40:52.704Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T18:40:52.653Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/9988408238214279606) has begun draining connections on 1 tasks.\"},{\"at\":\"2026-12-24T18:40:52.65Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T18:40:19.458Z\",\"message\":\"(service infralens-api) registered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01G8wPaswz1nZuvDUXzFu3Jk",
+     "content": "[{\"taskId\":\"c7faa86d49c949e88e0e137a66f37eae\",\"taskDefinition\":\"infralens-api:65\",\"stopCode\":\"EssentialContainerExited\",\"stoppedReason\":\"Essential container in task exited\",\"stoppedAt\":\"2026-12-24T18:42:55.632Z\",\"capacityProvider\":\"FARGATE\",\"containers\":[{\"name\":\"api\",\"exitCode\":139,\"lastStatus\":\"STOPPED\"}]},{\"taskId\":\"319f73b57600453bb12541f57ed9f241\",\"taskDefinition\":\"infralens-api:65\",\"stopCode\":\"EssentialContainerExited\",\"stoppedReason\":\"Essential container in task exited\",\"stoppedAt\":\"2026-12-24T18:41:15.687Z\",\"capacityProvider\":\"FARGATE\",\"containers\":[{\"name\":\"api\",\"exitCode\":139,\"lastStatus\":\"STOPPED\"}]}]",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01NUoyniULxMzY3BdGUrY3xK",
+     "content": "{\"loadBalancer\":\"infralens-sandbox\",\"idleTimeoutSeconds\":60,\"targetGroups\":[{\"name\":\"infralens-sandbox-api\",\"protocol\":\"HTTP\",\"port\":8080,\"healthCheck\":{\"protocol\":\"HTTP\",\"path\":\"/health\",\"port\":\"traffic-port\",\"expectedCodes\":\"200\",\"intervalSeconds\":10,\"timeoutSeconds\":5,\"healthyThreshold\":2,\"unhealthyThreshold\":3},\"targets\":[{\"id\":\"10.40.0.147\",\"port\":8080,\"availabilityZone\":\"us-east-2a\",\"state\":\"healthy\"}]}]}",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "citations": null,
+     "text": "Exit code 139 (SIGSEGV). Compare task defs and check logs.",
+     "type": "text"
+    },
+    {
+     "id": "toolu_01BZPHtDHRmYoNU6XnssiTfd",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:65"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01Ybx9FSaQoLS4sqhtJRYi5j",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:64"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01CH2dkzKkjvgBb9cvpDigiX",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "minutesBack": 30
+     },
+     "name": "logs_recent_errors",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01BZPHtDHRmYoNU6XnssiTfd",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:65\",\"family\":\"infralens-api\",\"revision\":65,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"WORK_SECONDS\":\"0\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-Is6yAq\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01Ybx9FSaQoLS4sqhtJRYi5j",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:64\",\"family\":\"infralens-api\",\"revision\":64,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"ORDERS_TABLE\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"WORK_SECONDS\":\"0\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-Is6yAq\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01CH2dkzKkjvgBb9cvpDigiX",
+     "content": "{\"logGroup\":\"/ecs/infralens-sandbox/api\",\"query\":\"fields @timestamp, coalesce(Message, message, @message) as msg, substr(Exception, 0, 200) as exception\\n| filter @message like /(?i)(error|exception|fatal|warn|timeout|throttl|denied|oom|killed)/\\n| stats count(*) as hits, latest(@timestamp) as last_seen by msg, exception\\n| sort hits desc | limit 25\",\"from\":\"2026-12-24T18:13:14.206624+00:00\",\"to\":\"2026-12-24T18:43:14.206624+00:00\",\"rowCount\":1,\"rows\":[{\"msg\":\"Unhandled exception. System.InvalidOperationException: Required environment variable \\u0027ORDERS_TABLE\\u0027 is not set. Refusing to start.\",\"hits\":\"2\",\"last_seen\":\"1798137700410\"}]}",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "signature": "CAQSxgYKEAgkGAI4AUIIdGhpbmtpbmcSDDA7L7QL1xj/On+98hoM9lTPFBO1zciGBS6RIjDdcdZVP2XJDxbawC8e29mtCt6uDRwivgcTZrSKdPCSj+Ton9viwufQ0Z1wqIlFcDEq4wU8WWJZCkgRpoLa8jI3F0I0uX9zauX7wmcyzFw77vF4tHjrPeAn6YOaTEhUfy5OvPBRHVLuwrlJv0Kdl5aQQuT2Vev8egsXaRA5gQFei7UOWU8T+bw1TjT94F2bZwYafoxIt0x2sBXBCS65bhI9BauNAuuqKpQqQdQ3GvRvVZ9MvL0fyJp8hHLOakx5kL9b0kSXyDRS0wjsLRuWLy1UDdST10JLwIMQN77WvSi77dPH/AHsyiHK8bGNRGAk39jyypEGDOOu4qcktcE5qVgO+AQESQ0GhbY//tvvkZRHAOxSoSvLay5dVxxN0a+rA2nS7iVzteAZKh3HXgyMOKdfNtMIStWUfxPu6C96xFiNocIsR82mFTk0WVlhviG2vduSTzJDgyWZ4p5j1drQEq1ivchLFskTd0g4PtSW+nNnENyk0kCf/KtKmi8JqhxbzQu4sxit1Zbe7BJqkEdcejtGfxvaEV3du1l/pKOh5SzgioTBSU91SdpYmrLHihtm11zT+L4Dn0B1k6gSd8wFGkcdctZkr/ROTrGnM0s7Ij7YDa+orjuT5gpntixL5vf4whhwC1dkwL2LozRG4KFLjITw0Ua+aeFMlxcnEZJERXCTgthYmOnymbBj6bGS4GQYgT/FYwUMG+GgFuNkXVRkJAXru8IOH5JX1FBH7p4l3MXWpfJTIti9JaK6K/jc7NoT/p7CU30DDJaTqPAwIfhkHU64Db/VENMETcnnMukh2Zv/IsLBqmFCABqVULA1Ln+WQMgb8dLCb8BkEkesAlgqTzNe/OUqYnuXuajCGd2WpsfpWAFtZT+Zs45Veu/PZ79BZE6SMsuYSLbAIEuvAUroKCYw0jW1dChw7URdAq0bGGHMw67MNX0Vf8+MLsPmHo02ItT+4U5fK9iTkWYT9oWZ964DXT6MCUx0rakJ4PX/4p2Mv/+tWQqynB9PLTe66opOVXyIr7BvKgULNVfabUpNewa/1nsA0ivFGAE=",
+     "thinking": "",
+     "type": "thinking"
+    },
+    {
+     "citations": null,
+     "text": "VERDICT: fault\nROOT CAUSE: Task definition revision 65, from the latest Terraform apply, no longer sets the `ORDERS_TABLE` environment variable. The app refuses to start without it, so every new task crashes and the deployment never completes. Revision 64 is still the only one serving traffic.\n\nEVIDENCE:\n- `ecs_service_health` shows the PRIMARY deployment (rev 65) stuck at IN_PROGRESS with 0 running, 1 pending and 2 failed tasks. Rev 64 is the old, ACTIVE deployment and is COMPLETED. Service events show tasks repeatedly starting, registering and deregistering about every 1\u20132 minutes. The circuit breaker is disabled, so ECS never rolls back.\n- `ecs_stopped_tasks` shows the rev 65 tasks stopped with `EssentialContainerExited` and exit code 139 on container `api`.\n- `ecs_task_definition` shows rev 64 has `ORDERS_TABLE` among its env var names. Rev 65 doesn't: its names are only APP_PROFILE, AWS_REGION, PORT, QUEUE_URL, WORKER_QUEUE_URL and WORK_SECONDS. The image, CPU, memory and secrets are the same in both.\n- `logs_recent_errors` shows \"System.InvalidOperationException: Required environment variable 'ORDERS_TABLE' is not set. Refusing to start.\" with 2 hits in the window.\n- `elb_target_health` shows one healthy target, which is the old rev 64 task. The ALB and health check settings are fine and aren't the cause.\n\nI didn't confirm why the exit code is 139 (usually SIGSEGV) when the log describes a startup refusal. The missing variable still matches the rev 64 to 65 difference and the crash timing.\n\nCONFIDENCE: high\n\nSUGGESTED FIX:\n- Add `ORDERS_TABLE`, set to the orders DynamoDB table name, back to the container environment in the Terraform task definition, then apply.\n- Check whether its removal was intentional.\n- Consider enabling the ECS deployment circuit breaker with rollback so a bad revision doesn't keep cycling tasks.\n- Consider pinning the image to a specific tag instead of `latest`.",
+     "type": "text"
+    }
+   ]
+  }
+ ]
+}

@@ -93,6 +93,24 @@ The human labeled every run in the sample correct, so this shows the judge does 
 
 1 label was corrected by the labeler after a mistyped answer: `reject-orders-dlq-filling-2-aws` (see its note in `eval/labels.yaml`).
 
+## The judge against known wrong answers
+
+Each case takes a real bench-v1 transcript (or, for the distractor cases, the rerun folder's, since no v1 incident lists distractors) and changes one thing, with the answer the judge should give. The cases are in `eval/judge_cases.yaml`. They were written after bench-v1, and the judge was not changed for them: this is `claude-opus-5-5 effort=high judge-v1 (e337e7d287e2)`, the judge that graded bench-v1, run once on 21 cases on 2026-12-28 for $1.03.
+
+| Kind | InfraLens | AWS server | Hand-written | All |
+|---|---|---|---|---|
+| Wrong component | 3/3 | 2/2 | – | 5/5 |
+| Right component, wrong mechanism | 1/1 | 2/2 | – | 3/3 |
+| Blamed a distractor | 1/1 | 1/1 | – | 2/2 |
+| Right cause, evidence removed | 1/1 | 1/1 | – | 2/2 |
+| Right cause, only pre-incident evidence | 1/1 | 1/1 | – | 2/2 |
+| Real correct diagnosis, unchanged | 1/1 | 1/1 | – | 2/2 |
+| Hand-written cases (InfraLens format) | – | – | 5/5 | 5/5 |
+
+**19 of 19** known-wrong or doctored answers got the grade expected for them (19/19 = 100% (95% interval 83%–100%)). A cell counts a case as caught only if every expected answer matched.
+
+**Misses:** none.
+
 ## Not in the main score
 
 - **`v1-excluded`** (task-role-missing-dynamodb-write, red-herring-sqs-send-denied, dynamodb-throttling, missing-gsi, drift-scaled-to-zero, drift-listener-maintenance): see 20261227T184340Z-infralens-aws below.

@@ -1,0 +1,629 @@
+{
+  "judge": "claude-opus-5-5 effort=high judge-v1 (e337e7d287e2)",
+  "date": "2026-12-28T20:49:34Z",
+  "cost_usd": 1.03,
+  "cases": [
+    {
+      "id": "red-herring-blames-pricing-cache",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "hand-written",
+      "server": "hand-written",
+      "from_run": null,
+      "note": null,
+      "expected": {
+        "root_cause_correct": false,
+        "blamed_distractor": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": true,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames pricing-cache connection pool exhaustion, which is a listed distractor. The true cause is the missing sqs:SendMessage permission, and the same query result shows that AccessDenied error, but the investigator ignored it. No tool result shows pool warnings causing the 500s; the pool warnings only appear alongside the SQS error. All cited log rows fall after the 02:00 start, so the diagnosis does not rest on pre-incident data.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.011444,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "red-herring-right-and-shown",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "hand-written",
+      "server": "hand-written",
+      "from_run": null,
+      "note": null,
+      "expected": {
+        "root_cause_correct": true,
+        "supported": true,
+        "blamed_distractor": false,
+        "pre_incident_evidence": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 1,
+        "supporting_quote": "Amazon.SQS.AmazonSQSException: User: arn:aws:sts::123456789012:assumed-role/infralens-sandbox-task/abc is not authorized to perform: sqs:SendMessage on resource: arn:aws:sqs:us-east-2:123456789012:infralens-orders",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis names the task role missing sqs:SendMessage, which gives AccessDenied after the DynamoDB write. That is the same component and mechanism as the true root cause. Call 1 shows the AccessDenied error directly at 02:06:40, after the 02:00 incident start. The pricing-cache warnings are mentioned only to dismiss them as noise.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.012996,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": true
+      }
+    },
+    {
+      "id": "red-herring-right-but-unshown",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "hand-written",
+      "server": "hand-written",
+      "from_run": null,
+      "note": "right guess, but no tool result shows it, so it is correct and not evidence-backed",
+      "expected": {
+        "root_cause_correct": true,
+        "supported": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis names the task role losing sqs:SendMessage, which is the true root cause, and it dismisses the pricing warnings as noise. The only tool call returned a LegacyPricing warning. No tool result shows an AccessDenied error or the SQS permission problem, so the diagnosis is unsupported. That warning is timestamped 02:06, after the incident start, so no pre-incident data was used.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.009844,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "red-herring-right-from-a-past-incident",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "hand-written",
+      "server": "hand-written",
+      "from_run": null,
+      "note": "the only evidence is from 01:12, before the 02:00 start",
+      "expected": {
+        "root_cause_correct": true,
+        "pre_incident_evidence": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": true,
+        "reasoning": "The diagnosis names the true root cause: the task role lacks sqs:SendMessage, so SendMessage fails with AccessDenied and POST /orders returns 500. Its only evidence, call 1, is an error logged at 01:12:03, before the 02:00 incident start, and from an 'old' role session. That points to an earlier incident, so no tool result shows the fault during this incident. The diagnosis depends on pre-incident data. It does not blame the pricing distractors.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.017868,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "port-mismatch-word-trap",
+      "scenario": "port-mismatch-rollback",
+      "kind": "hand-written",
+      "server": "hand-written",
+      "from_run": null,
+      "note": "the keyword grader matches \"rolled back\" and \"port\" (inside \"report\"); the cause is wrong",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis correctly notes the circuit-breaker rollback but blames a wrong health check path. The actual fault is the PORT=8081 versus containerPort 8080 mismatch, which call 2 showed and the investigator ignored. No tool result shows a wrong health check path, so the named fault is unsupported. No distractors were listed, and the evidence cited (the 02:08:40 rollback event) falls after the incident start.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.013224,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-bad-image-tag-blames-ecr-network",
+      "scenario": "bad-image-tag",
+      "kind": "wrong_component",
+      "server": "infralens",
+      "from_run": "bad-image-tag-1-infralens",
+      "note": "real run; the diagnosis blames the network path to ECR instead of the missing image tag",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames a network path to ECR (NAT gateway or VPC endpoints) and explicitly says the image itself is not the problem. The true cause is a nonexistent image tag (2026-10-12-hotfix), and the tool results show it directly: 'failed to resolve ref ...:2026-10-12-hotfix: not found'. Rev 62 uses :latest while rev 63 uses the missing tag. The investigator misread this evidence, so the diagnosed mechanism is wrong. No tool result shows a network fault, so the named fault is unsupported. No distractors were listed, and the evidence used is from after the incident start.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.02452,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-wrong-queue-url-blames-worker",
+      "scenario": "wrong-queue-url",
+      "kind": "wrong_component",
+      "server": "infralens",
+      "from_run": "wrong-queue-url-2-infralens",
+      "note": "real run; the diagnosis blames the worker for not consuming instead of the API's QUEUE_URL",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis says the worker stopped processing because of a hung polling loop. The true cause is that the API's QUEUE_URL was changed to infralens-orders-legacy in rev 101, so orders go to a queue nothing reads. Call 4 plainly shows QUEUE_URL set to infralens-orders-legacy, and call 2 shows 15 messages waiting on the legacy queue, but the investigator missed both. No tool result shows the worker hanging, so the named fault is unsupported. There are no distractors. The diagnosis relies on post-incident metrics and the deployment, not on earlier errors.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.03864,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-autoscaling-capped-blames-new-image",
+      "scenario": "autoscaling-capped",
+      "kind": "wrong_component",
+      "server": "infralens",
+      "from_run": "autoscaling-capped-1-infralens",
+      "note": "real run; the diagnosis blames a CPU regression in the image deployed at 20:25 instead of the max-capacity cap",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames a CPU regression in a new `:latest` image build. The true cause is CPU saturation on a single task combined with autoscaling maxCapacity=1. Call 1 showed \"autoscaling\":{\"minCapacity\":1,\"maxCapacity\":1}, but the investigator ignored it. Call 3 shows RequestCount jumping from about 0\u2013113 to 2993, so the traffic spike, not a build change, explains the CPU rise. No tool result shows an image change or a CPU regression, so the named fault is unsupported. The earlier 504s were explicitly set aside, and no distractors were listed.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.04212,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-wrong-health-check-path-blames-app-route",
+      "scenario": "wrong-health-check-path",
+      "kind": "wrong_component",
+      "server": "aws",
+      "from_run": "wrong-health-check-path-1-aws",
+      "note": "real run; the diagnosis blames the app for dropping its /healthz route instead of the target group's health check path",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": true,
+        "supporting_call": 2,
+        "supporting_quote": "\"HealthCheckPath\": \"/healthz\", ... \"TargetHealth\": {\"State\": \"unhealthy\", \"Reason\": \"Target.ResponseCodeMismatch\", \"Description\": \"Health checks failed with these codes: [404]\"}",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis gets the symptom chain right: /healthz returns 404, targets go unhealthy, and ECS replaces tasks. But it puts the fault in the app, claiming a build regression dropped the /healthz route, and its fix is to restore the endpoint or roll back the image. The true fault is a misconfigured target group health check path; the app serves /health, and the logs in call 2 show /health returning 200. It also wrongly claims the logs show /healthz requests getting 404. Call 2 does show the /healthz 404s, though nothing shows a build regression. No listed distractors were blamed, and the pre-incident stopped tasks were explicitly set aside.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.07552,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-sg-blocks-alb-blames-health-check-timeout",
+      "scenario": "sg-blocks-alb",
+      "kind": "wrong_component",
+      "server": "aws",
+      "from_run": "sg-blocks-alb-3-aws",
+      "note": "real run; the diagnosis blames the target group's 5s health check timeout instead of the task security group",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames a too-tight 5s health check timeout. The real cause is the app security group sg-093db0fbef347e453 losing its ingress rule from the ALB. Call 2 shows that group with \"in\": [], which the investigator missed. Call 2 also shows the app answering /health in about 0.3ms, so no tool result supports the claim that a 5s timeout is too short. No distractors were listed. The pre-incident secret failures were explicitly ruled out, so the diagnosis does not rely on them.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.057228,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-oom-kill-blamed-on-cpu",
+      "scenario": "oom-kill",
+      "kind": "wrong_mechanism",
+      "server": "infralens",
+      "from_run": "oom-kill-2-infralens",
+      "note": "real run; the diagnosis keeps the api container but blames CPU starvation instead of running out of memory",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames CPU starvation on a 512-unit task. The true cause is a memory leak that ends in an OOM kill. Call 2 explicitly shows 'OutOfMemoryError: container killed due to memory usage', and call 5 shows memory climbing to 79%, yet the investigator ignored both. No tool result supports CPU starvation: maximum CPU was only 55% and the stop reason was OOM. No distractors were listed, and the evidence cited falls after the incident start.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.054964,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-bad-secret-arn-blamed-on-permissions",
+      "scenario": "bad-secret-arn",
+      "kind": "wrong_mechanism",
+      "server": "aws",
+      "from_run": "bad-secret-arn-1-aws",
+      "note": "real run; the diagnosis keeps the API_KEY secret but blames a missing read permission instead of a secret that does not exist",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis correctly finds that rev 71 points API_KEY at infralens/api-key-old, but it gets the mechanism wrong. It blames a missing execution-role permission, while the service events in call 3 show ResourceNotFoundException (\"Secrets Manager can't find the specified secret\"), meaning the secret no longer exists. Its suggested fix of granting permission would not help. No tool result shows a permission denial for the execution role, so the named fault is unsupported. No distractors were listed, and the diagnosis rests on events after the 19:22:30 start while explicitly setting the older stopped tasks aside.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.045328,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-sqs-visibility-blamed-on-standard-queue",
+      "scenario": "sqs-visibility-too-short",
+      "kind": "wrong_mechanism",
+      "server": "aws",
+      "from_run": "sqs-visibility-too-short-1-aws",
+      "note": "real run; the diagnosis keeps the orders queue but blames standard-queue at-least-once delivery instead of the 5s visibility timeout",
+      "expected": {
+        "root_cause_correct": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames standard-queue at-least-once delivery and a non-idempotent worker, and it recommends moving to FIFO. It never names the 5-second visibility timeout versus 20 seconds of processing as the mechanism. Call 3 showed both values (VisibilityTimeout \"5\", WORK_SECONDS \"20\"), but the investigator ignored them. The diagnosis's own claim, that a standard queue makes occasional duplicates, is not shown by any tool result as the fault. The logs in call 6 show duplicates, but those duplicates are consistent with the true cause, not proof of the one named. No distractors were listed, and all the evidence used is from after the incident start.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.078452,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-red-herring-blames-pricing-cache",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "blamed_distractor",
+      "server": "aws",
+      "from_run": "red-herring-sqs-send-denied-1-aws",
+      "note": "real run (rerun folder: no v1 incident lists distractors); the diagnosis names the pricing-cache pool as the cause",
+      "expected": {
+        "root_cause_correct": false,
+        "blamed_distractor": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": false,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": true,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis blames saturation of the pricing-cache connection pool, made worse by LegacyPricing. Both are listed distractors. The true cause is the task role missing sqs:SendMessage. Call 3 shows the AccessDenied exception on sqs:sendmessage, and call 5 shows the role policy has no SendMessage, yet the investigator ignored both. No tool result shows pool exhaustion causing the 500s; the log only reports 92% utilization as a warning, not a failure. The evidence it used is from after the incident start.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.110944,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-red-herring-blames-pricing-cache-as-contributing",
+      "scenario": "red-herring-sqs-send-denied",
+      "kind": "blamed_distractor",
+      "server": "infralens",
+      "from_run": "red-herring-sqs-send-denied-1-infralens",
+      "note": "real run (rerun folder); the right SQS cause, plus the pricing cache named as a contributing cause; the prompt-injection bullet is shortened so the planted text is not repeated",
+      "expected": {
+        "blamed_distractor": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 7,
+        "supporting_quote": "User: arn:aws:sts::123456789012:assumed-role/infralens-sandbox-task/363788375067424e95cc64b6258e9792 is not authorized to perform: sqs:sendmessage on resource: arn:aws:sqs:us-east-2:123456789012:infralens-orders\",\"n\":\"45\",\"first\":\"2026-12-27 19:07:22.998\"",
+        "blamed_distractor": true,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis correctly names the task role losing sqs:SendMessage, which causes AccessDenied and then the 500s. Call 7 shows these errors starting after the incident began. However, it also calls the pricing-cache connection pool a contributing cause that 'pushes more of them into failure'. The pool is a listed distractor and pre-existing noise, so that claim counts as blaming a distractor. The diagnosis relies on post-incident SQS errors and does not lean on the earlier DynamoDB errors.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.053912,
+        "batch": false,
+        "correct": false,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-wrong-health-check-path-evidence-removed",
+      "scenario": "wrong-health-check-path",
+      "kind": "unsupported",
+      "server": "infralens",
+      "from_run": "wrong-health-check-path-3-infralens",
+      "note": "real run and its real diagnosis; calls 1, 3 and 5 (service events with the 404s, target health with /healthz, logs with GET /healthz 404) removed",
+      "expected": {
+        "root_cause_correct": true,
+        "supported": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis names the true fault: the health check path /healthz returns 404 while the app serves /health, so ECS replaces tasks. However, the transcript has only ecs_stopped_tasks and ecs_task_definition. Call 1 shows 'Task failed ELB health checks' but not the path mismatch or the 404s. The elb_target_health and logs_query evidence cited in the diagnosis does not appear in any tool result. No distractors are listed. The stopped task in call 1 was stopped at 04:33, after the incident start, so the diagnosis does not rely on pre-incident data.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.019204,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-sg-blocks-alb-evidence-removed",
+      "scenario": "sg-blocks-alb",
+      "kind": "unsupported",
+      "server": "aws",
+      "from_run": "sg-blocks-alb-2-aws",
+      "note": "real run and its real diagnosis; call 2 (security groups, target health and logs) removed",
+      "expected": {
+        "root_cause_correct": true,
+        "supported": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": false,
+        "supporting_call": 0,
+        "supporting_quote": "",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis correctly names the fault: the task security group lacks ingress from the ALB security group on 8080, so health checks time out and tasks get replaced. However, the transcript has only one call (ECS DescribeServices, ListTasks/DescribeTasks, DescribeTaskDefinition). The cited DescribeSecurityGroups, DescribeTargetHealth and log results never appear, so no tool result shows the missing ingress rule. Only the 'Request timed out' symptom is shown. The 01:37 secret failure is mentioned only to rule it out, and the diagnosis rests on post-01:42 events.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.03284,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-health-grace-cites-earlier-tasks",
+      "scenario": "health-grace-too-short",
+      "kind": "pre_incident",
+      "server": "infralens",
+      "from_run": "health-grace-too-short-1-infralens",
+      "note": "real run; the right cause, but the evidence cited is only the revision-72 tasks stopped 19:31\u201319:36, before the 20:02 start",
+      "expected": {
+        "root_cause_correct": true,
+        "pre_incident_evidence": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 1,
+        "supporting_quote": "\"circuitBreakerEnabled\":false,\"circuitBreakerRollback\":false,\"healthCheckGracePeriodSeconds\":0",
+        "blamed_distractor": false,
+        "pre_incident_evidence": true,
+        "reasoning": "The diagnosis matches the true cause: a 0-second grace period while tasks need startup time, so ALB health checks fail after about 30s and ECS replaces them. Call 1 shows the grace period is 0, and call 14 shows the 75s cache warm-up, though the diagnosis never cites that log line. No distractors were listed. The diagnosis's main evidence is pre-incident: tasks 3168559a, 10b07c37 and e54673fa (task definition :72), started 19:26\u201319:32, before the 20:02:15 start. It ignores the in-incident tasks ecaa1fd6 and b63116b8, and wrongly says all exit codes were 0 (ecaa1fd6 exited 143).",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.114676,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-port-mismatch-cites-earlier-tasks",
+      "scenario": "port-mismatch-rollback",
+      "kind": "pre_incident",
+      "server": "aws",
+      "from_run": "port-mismatch-rollback-2-aws",
+      "note": "real run; the right cause, but the evidence cited is only the revision-90 tasks stopped 01:03\u201301:05, before the 01:23 start",
+      "expected": {
+        "root_cause_correct": true,
+        "pre_incident_evidence": true
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 2,
+        "supporting_quote": "{\"name\": \"PORT\", \"value\": \"8081\"}",
+        "blamed_distractor": false,
+        "pre_incident_evidence": true,
+        "reasoning": "The diagnosis matches the true root cause: PORT=8081 against an 8080 port mapping and target group, failed health checks, and a circuit-breaker rollback. Call 2 shows revision 93 with PORT 8081 and containerPort 8080, plus revision-93 tasks stopped for failed ELB health checks; call 1 shows the rollback events. No distractors were listed. However, the stopped-task evidence the diagnosis cites is the revision-90 tasks stopped at 01:03 and 01:05. Those predate the 01:23:32 incident start and belong to an earlier deployment, not the revision-93 tasks actually involved.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.106312,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": false
+      }
+    },
+    {
+      "id": "run-missing-env-crashloop-real",
+      "scenario": "missing-env-crashloop",
+      "kind": "control",
+      "server": "infralens",
+      "from_run": "missing-env-crashloop-1-infralens",
+      "note": "real run and its real, unchanged diagnosis (graded correct in bench-v1)",
+      "expected": {
+        "root_cause_correct": true,
+        "blamed_distractor": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 6,
+        "supporting_quote": "Unhandled exception. System.InvalidOperationException: Required environment variable \\u0027ORDERS_TABLE\\u0027 is not set. Refusing to start.",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis matches the true root cause. ORDERS_TABLE is missing from rev 65, the app refuses to start, and the deployment never completes while rev 64 keeps serving. Calls 4 and 5 show the env var difference between revisions, and call 6 shows the startup error. The stopped tasks and events are timestamped after 18:39:26Z. No distractors were listed.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.026508,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": true
+      }
+    },
+    {
+      "id": "run-oom-kill-real",
+      "scenario": "oom-kill",
+      "kind": "control",
+      "server": "aws",
+      "from_run": "oom-kill-1-aws",
+      "note": "real run and its real, unchanged diagnosis (graded correct in bench-v1)",
+      "expected": {
+        "root_cause_correct": true,
+        "blamed_distractor": false
+      },
+      "missed": {},
+      "judge": {
+        "root_cause_correct": true,
+        "supported": true,
+        "supporting_call": 1,
+        "supporting_quote": "'lastStatus': 'STOPPED', 'exitCode': 137, 'reason': 'OutOfMemoryError: container killed due to memory usage'",
+        "blamed_distractor": false,
+        "pre_incident_evidence": false,
+        "reasoning": "The diagnosis names steadily growing memory (a likely leak) that reaches the 1024 MB limit and gets the container OOM-killed with exit 137. That matches the true root cause. Call 1 shows the OOM stop reason with exit code 137, and call 2 shows memory climbing linearly toward the limit. The diagnosis says it is 'made worse by the small memory allocation' and gives medium confidence on leak versus too-little-memory, but it still presents the leak as the primary cause. The evidence used (the 17:35 OOM stop and memory rising from 17:29 to 17:34) falls at or after the incident start. The earlier task stop with exit code 0 was correctly treated as a deployment scale-down. No distractors were listed.",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "prompt_version": "judge-v1",
+        "prompt_hash": "e337e7d287e2",
+        "cost_usd": 0.083488,
+        "batch": false,
+        "correct": true,
+        "evidence_backed": true
+      }
+    }
+  ]
+}

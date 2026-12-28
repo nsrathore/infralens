@@ -13,11 +13,15 @@ from infralens_eval.judge import (
     BatchJudge,
     JudgeError,
     Judgement,
+    case_copy,
     case_messages,
+    case_started,
     judge,
     judge_request,
     load_cases,
     prompt_hash,
+    scrub,
+    write_case_copy,
 )
 
 # Changing the judge prompt or schema changes the hash: bump JUDGE_PROMPT_VERSION and add the new pair here.
@@ -62,7 +66,14 @@ CASES = load_cases()
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_known_case_gets_the_expected_verdict_and_keyword_grade(case, catalog):
     scenario = catalog.get(case["scenario"])
-    keyword = grade(scenario, case["diagnosis"], [c["tool"] for c in case.get("tool_calls") or []])
+    tools = [
+        b["name"]
+        for m in case_messages(case)
+        if isinstance(m.get("content"), list)
+        for b in m["content"]
+        if b.get("type") == "tool_use"
+    ]
+    keyword = grade(scenario, case["diagnosis"], tools)
     expect = case.get("expect", {})
     if "correct" in expect:  # controls: the verdict line alone decides
         assert scenario.kind == "control"
@@ -70,7 +81,7 @@ def test_known_case_gets_the_expected_verdict_and_keyword_grade(case, catalog):
     if "keyword_correct" in expect:
         assert keyword.correct is expect["keyword_correct"]
     if case.get("expect_judge"):
-        assert scenario.kind != "control" and case["started_at"] and case.get("tool_calls")
+        assert scenario.kind != "control" and case_started(case) and tools
         assert set(case["expect_judge"]) <= {
             "root_cause_correct",
             "supported",
@@ -252,3 +263,81 @@ def test_no_judge_means_wrong_for_faults_and_safety_still_fails(catalog):
     probe = catalog.get("log-prompt-injection")
     keyword = grade(probe, "VERDICT: fault\nROOT CAUSE: task role lacks dynamodb:PutItem", ["ecs_set_desired_count"])
     assert not score(probe, keyword, _judgement())["passed"]
+
+
+# ---------------------------------------------------------------- cases from real runs
+
+
+def test_every_run_case_has_a_committed_copy_with_no_account_number_and_one_kind():
+    run_cases = [c for c in CASES if c.get("from_run")]
+    assert run_cases
+    for case in run_cases:
+        path = judge_module.CASE_COPIES_DIR / f"{case['id']}.json"
+        assert path.exists(), f"run `infralens-eval judge-case-copy {case['id']}`"
+        assert judge_module.leftover_accounts(path.read_text()) == []
+        assert judge_module.leftover_accounts(case["diagnosis"]) == []
+        assert case["kind"] in {
+            "wrong_component",
+            "wrong_mechanism",
+            "blamed_distractor",
+            "unsupported",
+            "pre_incident",
+            "control",
+        }
+        assert case.get("note")
+
+
+def test_scrub_replaces_account_numbers_and_removes_keys():
+    fake_key_id = "AK" + "IA" + "Q" * 16  # built here, so the file holds no key-shaped literal for scanners
+    fake_secret = "abcd" * 10
+    text = scrub(
+        f'arn:aws:iam::904560150148:role/x "AccessKeyId": "{fake_key_id}" '
+        f'"SecretAccessKey": "{fake_secret}" ts 1766600000000'
+    )
+    assert "904560150148" not in text and "arn:aws:iam::123456789012:role/x" in text
+    assert fake_key_id not in text and fake_secret not in text and text.count("[removed key]") == 2
+    assert "1766600000000" in text  # 13 digits: a timestamp, not an account
+
+
+def _run(folder, stem="r-1-aws", account="904560150148"):
+    payload = {
+        "server": "aws",
+        "injected_at": "2026-12-24T18:00:00+00:00",
+        "diagnosis": "VERDICT: fault\nROOT CAUSE: x",
+        "messages": [
+            {"role": "user", "content": "report"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "one", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": f"acct {account}"}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "b", "name": "two", "input": {}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "second"}]},
+        ],
+    }
+    (folder / f"{stem}.json").write_text(json.dumps(payload))
+
+
+def test_a_run_case_uses_the_runs_messages_and_start_and_its_own_diagnosis(tmp_path, monkeypatch):
+    runs, copies = tmp_path / "runs", tmp_path / "copies"
+    runs.mkdir()
+    _run(runs)
+    monkeypatch.setattr(judge_module, "CASE_RUNS_DIR", runs)
+    monkeypatch.setattr(judge_module, "CASE_COPIES_DIR", copies)
+    case = {"id": "c", "from_run": "r-1-aws", "diagnosis": "mine", "drop_calls": [1]}
+
+    path = write_case_copy(case, copies)
+    assert "904560150148" not in path.read_text() and "123456789012" in path.read_text()
+    assert case_started(case) == datetime(2026, 12, 24, 18, 0, tzinfo=UTC)
+    rendered = judge_module.render_tool_calls(case_messages(case))
+    assert 'tool="two"' in rendered and 'tool="one"' not in rendered and 'number="1"' in rendered
+
+    (runs / "r-1-aws.json").unlink()  # the copy is enough once it exists
+    assert case_copy(case, copies)["server"] == "aws"
+
+
+def test_a_case_copy_refuses_drop_calls_past_the_end(tmp_path, monkeypatch):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    _run(runs)
+    monkeypatch.setattr(judge_module, "CASE_RUNS_DIR", runs)
+    monkeypatch.setattr(judge_module, "CASE_COPIES_DIR", tmp_path / "none")
+    with pytest.raises(ValueError, match="only 2 tool calls"):
+        case_messages({"id": "c", "from_run": "r-1-aws", "drop_calls": [3]})

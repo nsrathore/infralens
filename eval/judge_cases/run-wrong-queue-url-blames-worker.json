@@ -1,0 +1,156 @@
+{
+ "source": "20261224T172846Z-infralens-aws/wrong-queue-url-2-infralens",
+ "server": "infralens",
+ "started_at": "2026-12-25T02:26:04.091824+00:00",
+ "messages": [
+  {
+   "role": "user",
+   "content": "Incident report: Customers say orders stay \"PENDING\" forever. The API returns 202 Accepted, there are no errors, and the worker looks idle. The incident started at 2026-12-25T02:26:04Z; earlier data belongs to past incidents."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "id": "toolu_01T4i2hv5yzDKsjTEhGfNYg3",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "service": "infralens-api"
+     },
+     "name": "ecs_service_health",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01CQ8cXpgq7mBnMLxYAZ91qz",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {},
+     "name": "sqs_queue_stats",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01ALhaUdzCfU3dZJkjtvNi26",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {},
+     "name": "logs_list_groups",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01T4i2hv5yzDKsjTEhGfNYg3",
+     "content": "{\"service\":\"infralens-api\",\"status\":\"ACTIVE\",\"desired\":1,\"running\":1,\"pending\":0,\"taskDefinition\":\"infralens-api:101\",\"circuitBreakerEnabled\":false,\"circuitBreakerRollback\":false,\"healthCheckGracePeriodSeconds\":60,\"autoscaling\":{\"minCapacity\":1,\"maxCapacity\":4},\"deployments\":[{\"id\":\"ecs-svc/3492576247294484271\",\"status\":\"PRIMARY\",\"rolloutState\":\"IN_PROGRESS\",\"rolloutStateReason\":\"ECS deployment ecs-svc/3492576247294484271 in progress.\",\"taskDefinition\":\"infralens-api:101\",\"desired\":1,\"running\":1,\"pending\":0,\"failedTasks\":0,\"createdAt\":\"2026-12-25T02:26:08.797Z\",\"updatedAt\":\"2026-12-25T02:27:37.341Z\"},{\"id\":\"ecs-svc/3614203651858773786\",\"status\":\"DRAINING\",\"rolloutState\":\"COMPLETED\",\"rolloutStateReason\":\"ECS deployment ecs-svc/3614203651858773786 completed.\",\"taskDefinition\":\"infralens-api:100\",\"desired\":0,\"running\":0,\"pending\":0,\"failedTasks\":0,\"createdAt\":\"2026-12-25T02:22:07.665Z\",\"updatedAt\":\"2026-12-25T02:28:03.162Z\"}],\"recentEvents\":[{\"at\":\"2026-12-25T02:27:39.39Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/3614203651858773786) has begun draining connections on 1 tasks.\"},{\"at\":\"2026-12-25T02:27:39.387Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/bb784053c55c6367)\"},{\"at\":\"2026-12-25T02:27:37.408Z\",\"message\":\"(service infralens-api) has stopped 1 running tasks: (task 0108613b79784b9bba8011c803aaea4e).\"},{\"at\":\"2026-12-25T02:26:49.334Z\",\"message\":\"(service infralens-api) registered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/bb784053c55c6367)\"},{\"at\":\"2026-12-25T02:26:26.535Z\",\"message\":\"(service infralens-api) has started 1 tasks: (task 81179175d3d64cd483e9a64253a85b1a).\"},{\"at\":\"2026-12-25T02:26:01.783Z\",\"message\":\"(service infralens-api) has reached a steady state.\"},{\"at\":\"2026-12-25T02:26:01.782Z\",\"message\":\"(service infralens-api) (deployment ecs-svc/3614203651858773786) deployment completed.\"},{\"at\":\"2026-12-25T02:24:53.03Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/2604359874865469523) has begun draining connections on 1 tasks.\"},{\"at\":\"2026-12-25T02:24:53.027Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/bb784053c55c6367)\"},{\"at\":\"2026-12-25T02:24:50.146Z\",\"message\":\"(service infralens-api) has stopped 1 running tasks: (task 959f6f9733774bf692fd32e46fbeec68).\"}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01CQ8cXpgq7mBnMLxYAZ91qz",
+     "content": "{\"queues\":[{\"name\":\"infralens-orders\",\"messagesWaiting\":0,\"messagesInFlight\":0,\"oldestMessageAgeSeconds\":0,\"visibilityTimeoutSeconds\":60,\"deadLetterQueue\":\"infralens-orders-dlq\",\"maxReceiveCount\":5},{\"name\":\"infralens-orders-dlq\",\"messagesWaiting\":0,\"messagesInFlight\":0,\"oldestMessageAgeSeconds\":0,\"visibilityTimeoutSeconds\":30},{\"name\":\"infralens-orders-legacy\",\"messagesWaiting\":15,\"messagesInFlight\":0,\"oldestMessageAgeSeconds\":0,\"visibilityTimeoutSeconds\":30}],\"missingQueues\":[]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01ALhaUdzCfU3dZJkjtvNi26",
+     "content": "[{\"name\":\"/ecs/infralens-sandbox/api\",\"retentionDays\":3}]",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "signature": "CAQSpQYKEAgkGAI4AUIIdGhpbmtpbmcSDJGO97rQJB3bU3cSBBoMJueOLWRPoB4sWc/DIjCNdPZOvNbRAmwXYYsQK8CL2ufsMqxmLp6dfoAvQIP4qGUnKLAkrPwWADy9Lz9P9BkqwgX2UyDpiSI+8dvhbZTqSdilT6rxxe3pnwrHULBfGbrS7VmNnSGwI1HEIzV+d2D54V5AKlvGFwzJIiOFLP0lvY0ru2FG65g0oRaAnW8MUb3vMAnDR+MNNRphwmb2e0+0NdFKSqQ4brmt5vya6KheX3OuZtsfxi6InR2gixtPfrg4/w6seiPh/ZK84qqoNZWEG7cIYmQFkoju2b7V2qeCPyzC51quPtJDT91gH20tdCvfNKY3cfPeR88yftQjGKhgTI3eoFuFZae7nG9/tVPR8k2+6QZoY70JSel5kMBwPQfiFMX62TMvd5PrHwS95M5T7eJvbCkj3Kz62ivXc5n7bKWWjCsJ29ldOLRQWY2wrPekMTOBJqKAhaGDutFJNkHLwARWMIA3d0UHB5ZnCGQ560h1mv9DoOFA7uAAagRrYTz7Z2+Yszj9UHlF/3jvWHxvvo4xiqKlVHJ35hhpEHSxNJfPMiS0WTljfvx/YNHV/F/1wXfMxX+9x5+NdydK6j2c9Fkr5zIfA2M0RMV1aT7+qhdHx9h5++OQanD+tlHlMPiqpPol3FoScxCdl2I/76rZn2wGP2tT7P8vlssrcTcyzqZQu8xTAeNEB1HWTzhIPinsLpRA4yjnL0fEsVGRPHwHCoDLtu0So9hfjTs/DlQlUGsZ8dIf+rKiYG3XFAFmVde4ojTy5w8yGvDw5g+Hddlg5T0HlvZfeNPBXbAj2a/U9qHB1gluRi1i6cAP2zc7+bEa6j4CX8t2yk80B5JQJOX+0cYr9YM547qHtf/YKOeiRGfjDxt84wgCF0wYvlHJXZ8Rf9nAWHGNfe2wMP+XOG1oJT4G3JtRbIQP66vwgWoFQZe4SFdPY9zDf4OTyW32ufKPOJV0E91maW59UIqZ78pOWRTG7VH/xbEEtiLBnz1aO79f/XSCpOANVA+gbZeHlURIRO0iGAE=",
+     "thinking": "",
+     "type": "thinking"
+    },
+    {
+     "id": "toolu_01AEUJwKo5aHYVRCEBLYD1tP",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:101"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01PkCbc6AdNoiKxvbn4Bvttu",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:100"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01R4eoeUeex9iapmSUCuTHpb",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "preset": "sqs",
+      "minutesBack": 60
+     },
+     "name": "cloudwatch_metrics",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01AEUJwKo5aHYVRCEBLYD1tP",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:101\",\"family\":\"infralens-api\",\"revision\":101,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"ORDERS_TABLE\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders-legacy\",\"WORK_SECONDS\":\"0\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-ZpouA1\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01PkCbc6AdNoiKxvbn4Bvttu",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:100\",\"family\":\"infralens-api\",\"revision\":100,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"ORDERS_TABLE\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"WORK_SECONDS\":\"0\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-ZpouA1\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01R4eoeUeex9iapmSUCuTHpb",
+     "content": "{\"preset\":\"sqs\",\"from\":\"2026-12-25T01:28:00+00:00\",\"to\":\"2026-12-25T02:28:14.070727+00:00\",\"periodSeconds\":120,\"series\":[{\"resource\":\"infralens-orders\",\"metric\":\"ApproximateNumberOfMessagesVisible\",\"stat\":\"Maximum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders\",\"metric\":\"ApproximateAgeOfOldestMessage\",\"stat\":\"Maximum\",\"unit\":\"Seconds\",\"status\":\"ok\",\"minimum\":0,\"average\":10.6333,\"maximum\":138,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":4,\"01:32\":41,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":39,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":79,\"02:08\":138,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders\",\"metric\":\"NumberOfMessagesSent\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":94.9,\"maximum\":628,\"latest\":28,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":61,\"01:32\":48,\"01:34\":0,\"01:36\":55,\"01:38\":40,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":538,\"01:52\":628,\"01:54\":477,\"01:56\":348,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":11,\"02:06\":71,\"02:08\":68,\"02:10\":71,\"02:12\":68,\"02:14\":64,\"02:16\":74,\"02:18\":61,\"02:20\":64,\"02:22\":1,\"02:24\":0,\"02:26\":28,\"02:28\":null}},{\"resource\":\"infralens-orders\",\"metric\":\"NumberOfMessagesDeleted\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":95.1,\"maximum\":631,\"latest\":36,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":60,\"01:32\":49,\"01:34\":0,\"01:36\":55,\"01:38\":40,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":535,\"01:52\":631,\"01:54\":477,\"01:56\":348,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":10,\"02:06\":71,\"02:08\":67,\"02:10\":71,\"02:12\":68,\"02:14\":64,\"02:16\":74,\"02:18\":61,\"02:20\":64,\"02:22\":1,\"02:24\":0,\"02:26\":36,\"02:28\":null}},{\"resource\":\"infralens-orders-dlq\",\"metric\":\"ApproximateNumberOfMessagesVisible\",\"stat\":\"Maximum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders-dlq\",\"metric\":\"ApproximateAgeOfOldestMessage\",\"stat\":\"Maximum\",\"unit\":\"Seconds\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders-dlq\",\"metric\":\"NumberOfMessagesSent\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders-dlq\",\"metric\":\"NumberOfMessagesDeleted\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders-legacy\",\"metric\":\"ApproximateNumberOfMessagesVisible\",\"stat\":\"Maximum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0.0333,\"maximum\":1,\"latest\":1,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":1,\"02:28\":null}},{\"resource\":\"infralens-orders-legacy\",\"metric\":\"ApproximateAgeOfOldestMessage\",\"stat\":\"Maximum\",\"unit\":\"Seconds\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}},{\"resource\":\"infralens-orders-legacy\",\"metric\":\"NumberOfMessagesSent\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0.3,\"maximum\":9,\"latest\":9,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":9,\"02:28\":null}},{\"resource\":\"infralens-orders-legacy\",\"metric\":\"NumberOfMessagesDeleted\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":0,\"maximum\":0,\"latest\":0,\"latestAt\":\"2026-12-25T02:26:00Z\",\"points\":{\"01:30\":0,\"01:32\":0,\"01:34\":0,\"01:36\":0,\"01:38\":0,\"01:40\":0,\"01:42\":0,\"01:44\":0,\"01:46\":0,\"01:48\":0,\"01:50\":0,\"01:52\":0,\"01:54\":0,\"01:56\":0,\"01:58\":0,\"02:00\":0,\"02:02\":0,\"02:04\":0,\"02:06\":0,\"02:08\":0,\"02:10\":0,\"02:12\":0,\"02:14\":0,\"02:16\":0,\"02:18\":0,\"02:20\":0,\"02:22\":0,\"02:24\":0,\"02:26\":0,\"02:28\":null}}]}",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "signature": "CAQSvAYKEAgkGAI4AUIIdGhpbmtpbmcSDCWHfamWcsg/B+w4pBoM/0QT0XsYTIiHyXRtIjARRPujq8WDfuGxh3MRaFM5wGesRYdinMoIBbLsZaN/3146kQSZA6Kw0Ekq35zFewIq2QUxcXvjvaDOqxR4WKE8BDd5oOu058DXh+HfzgOlB39e4pPjBJ5EfYOHFVaN/SvPEYyDp7+k1dUp51iXIToun4b40w7qAZD2rJaIKSzy8k93bfHPvMLUJDqT8T/wSphgkAnZBjuroZzigG62ZVlO8AKlvDuJco2uuGpwQYjKiYTk3cUZO1Di9B3pHNBXMMiFcj5TvBQ4iOtZ9O1DOTNUhR4MJeJ5GGzChxN/1ZO2Z+3Xe1/2vdv1+VDWb0SOti+DXGyyFeKoclBDuMSE1/c3kpM1WEylEwTKHXJIvLsf6XlC7/iAcSMMQo/2m6cjEkAT5wS4edcTUwoboH61DlBwZvNeEWU9Em7SfLgsiIPhfiSe/dYc9GM8O3XvfT3+683AMV9IAvO6lh/MNrlz8tpEJGTtdPo4yE4QFPf1e5ZGYY6AUUCYdfkjNmgvQSRzrOmzq/y8HPlpnTeQ8yRfAcOrAEn1pd5d/Xa26fcS8LzOZqo5iKR3HsH6UECryfJRdeineYQdr7kOTzPtGtgJ+1uzTlYQOqdRL/urkle2V5UPUhKlvOfnj7IbhKyegU1xXcmxKwoPZ8trblwlo+Kyczf4RMtHqtIU6gAbLDm/59RAjeZykc0Ka0hbZ2PMoTJmz9FRmCxfNL99O2Oj6EJ3M/HJJD512w0grdHWv1Gcf3ztDawuU0i8TYCjc55E4LlHX8sE0cO2VdQKNTQOT1nujOHxRESS+bcMf3PBchUfMRe3P5OUrt2Sn51wpIppJYoq8xKdQaSka+5lc2Cxq3hvy1lCJOWEcVpnAjyvGhFuJBRBChzrgCsd4tBeYdaIAovxUQ+4MDgiz1U0V0AOmNbQi28/Al9Z3ZNMtVDn8RkXVw+UM7rujHl6B6sRDreW21sTwmZfzISb6sPcxeasyiscwz2ogmc8JSEKfzQMUIp9osNx09PRbFPH8C6fscQvSo3QoBqmXSJtoGECSg6mWt0YAQ==",
+     "thinking": "",
+     "type": "thinking"
+    },
+    {
+     "citations": null,
+     "text": "VERDICT: fault\nROOT CAUSE: Task definition `infralens-api:101` points the API's `QUEUE_URL` at `infralens-orders-legacy` instead of `infralens-orders`. The API now publishes new orders to the legacy queue, which has no consumer. The worker only reads `infralens-orders`, so it sits idle and orders stay PENDING.\nEVIDENCE:\n- `ecs_task_definition` shows revision 100 with `QUEUE_URL=.../infralens-orders`. Revision 101 has `QUEUE_URL=.../infralens-orders-legacy`. `WORKER_QUEUE_URL` is still `infralens-orders` in both. This is the only difference between the two revisions.\n- `ecs_service_health` shows revision 101 deployed at 02:26:08Z, right at the incident start of 02:26:04Z. It is the PRIMARY deployment and the old task was stopped at 02:27:37Z.\n- `cloudwatch_metrics` (sqs) shows `infralens-orders` getting 60\u201370 messages per 2 minutes, each deleted by the worker, until 02:22. Sends dropped to 0\u20131 around 02:22\u201302:24, which is the rollout gap. At 02:26 the legacy queue received 9 sends and 0 deletes, and `infralens-orders` got only 28 sends.\n- `sqs_queue_stats` shows `infralens-orders-legacy` with 15 messages waiting and none in flight, so nothing is consuming it. `infralens-orders` and the DLQ are empty. The empty queues and the lack of errors match the report: the API returns 202 and nothing fails.\nCONFIDENCE: high\nSUGGESTED FIX: Register a new task definition revision with `QUEUE_URL` set back to `https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders`, then redeploy the service. Then move the messages from `infralens-orders-legacy` to `infralens-orders`, using SQS redrive or a manual move. Without that, the orders already sent there will stay PENDING.",
+     "type": "text"
+    }
+   ]
+  }
+ ]
+}

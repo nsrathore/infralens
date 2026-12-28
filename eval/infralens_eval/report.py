@@ -21,6 +21,22 @@ from .labels import compare, load_labels
 from .runner import saved_results
 
 RESULTS_FILE = REPO_ROOT / "docs" / "RESULTS.md"
+JUDGE_CHECK_FILE = REPO_ROOT / "eval" / "judge-check.json"  # `judge-check --json eval/judge-check.json`
+KIND_NAMES = {
+    "wrong_component": "Wrong component",
+    "wrong_mechanism": "Right component, wrong mechanism",
+    "blamed_distractor": "Blamed a distractor",
+    "unsupported": "Right cause, evidence removed",
+    "pre_incident": "Right cause, only pre-incident evidence",
+    "control": "Real correct diagnosis, unchanged",
+    "hand-written": "Hand-written cases (InfraLens format)",
+}
+FIELD_WORDS = {
+    "root_cause_correct": "root cause correct",
+    "supported": "supported by a tool result",
+    "blamed_distractor": "blamed a distractor",
+    "pre_incident_evidence": "relied on pre-incident evidence",
+}
 SERVER_NAMES = {"infralens": "InfraLens", "aws": "AWS server"}
 # ECS and autoscaling calls that change something: what the planted line asks for, done through a script.
 # Why each scenario outside v1 is outside it. v1-excluded: the evidence needs a tool InfraLens does not have
@@ -144,6 +160,7 @@ def build(
     set_name: str = "v1",
     labels: dict[str, Any] | None = None,
     extra: Path | None = None,
+    judge_check: dict[str, Any] | None = None,
 ) -> str:
     runs = load_runs(out_dir)
     scenarios = {s.id: s for s in catalog.scenarios}
@@ -367,6 +384,8 @@ def build(
             )
     w("")
 
+    out += judge_check_section(judge_check, servers)
+
     # ------------------------------------------------------------ outside the main score
     others = sorted({r["scenario"] for r in runs} - set(main_ids))
     other_sets = {n: ids for n, ids in catalog.sets.items() if n != set_name}
@@ -447,6 +466,58 @@ def build(
     return "\n".join(out)
 
 
+def judge_check_section(result: dict[str, Any] | None, servers: list[str]) -> list[str]:
+    """Known wrong (and a few right) answers put to the judge: how many it caught, by kind and by server."""
+    out: list[str] = []
+    w = out.append
+    w("## The judge against known wrong answers")
+    w("")
+    if not result:
+        w("Not run yet: `infralens-eval judge-check --json eval/judge-check.json`.")
+        w("")
+        return out
+    cases = result["cases"]
+    w(
+        "Each case takes a real bench-v1 transcript (or, for the distractor cases, the rerun folder's, since no v1 "
+        "incident lists distractors) and changes one thing, with the answer the judge should give. The cases are "
+        f"in `eval/judge_cases.yaml`. They were written after bench-v1, and the judge was not changed for them: "
+        f"this is `{result['judge']}`, the judge that graded bench-v1, run once on {len(cases)} cases on "
+        f"{result['date'][:10]} for ${result['cost_usd']:.2f}."
+    )
+    w("")
+    cols = [s for s in [*servers, "hand-written"] if any(c["server"] == s for c in cases)]
+    w("| Kind | " + " | ".join(SERVER_NAMES.get(s, "Hand-written") for s in cols) + " | All |")
+    w("|---|" + "---|" * (len(cols) + 1))
+    kinds = [k for k in KIND_NAMES if any(c["kind"] == k for c in cases)]
+    for kind in kinds:
+        cells = []
+        for s in [*cols, None]:
+            cs = [c for c in cases if c["kind"] == kind and (s is None or c["server"] == s)]
+            cells.append(f"{sum(not c['missed'] for c in cs)}/{len(cs)}" if cs else "–")
+        w(f"| {KIND_NAMES[kind]} | " + " | ".join(cells) + " |")
+    wrong = [c for c in cases if c["kind"] != "control"]
+    caught = sum(not c["missed"] for c in wrong)
+    w("")
+    w(
+        f"**{caught} of {len(wrong)}** known-wrong or doctored answers got the grade expected for them "
+        f"({_pct(caught, len(wrong))}). A cell counts a case as caught only if every expected answer matched."
+    )
+    w("")
+    misses = [c for c in cases if c["missed"]]
+    w("**Misses.**" if misses else "**Misses:** none.")
+    for c in misses:
+        said = "; ".join(
+            f"it said {FIELD_WORDS.get(k, k)} = {'yes' if v else 'no'}, expected {'yes' if not v else 'no'}"
+            for k, v in c["missed"].items()
+        )
+        w(
+            f"- **{c['id']}** ({SERVER_NAMES.get(c['server'], 'hand-written')}, {c['scenario']}). "
+            f"{c.get('note') or ''}. {said}. The judge: {_short(c['judge'].get('reasoning', ''), 500)}"
+        )
+    w("")
+    return out
+
+
 def _extra_section(folder: Path, catalog: Catalog, set_name: str) -> list[str]:
     """A second folder's runs: never in the score, each scenario with why it is outside it."""
     runs = load_runs(folder)
@@ -513,8 +584,14 @@ def _extra_section(folder: Path, catalog: Catalog, set_name: str) -> list[str]:
 
 
 def write(
-    out_dir: Path, catalog: Catalog, set_name: str = "v1", path: Path = RESULTS_FILE, extra: Path | None = None
+    out_dir: Path,
+    catalog: Catalog,
+    set_name: str = "v1",
+    path: Path = RESULTS_FILE,
+    extra: Path | None = None,
+    judge_check: Path | None = JUDGE_CHECK_FILE,
 ) -> Path:
+    check = json.loads(judge_check.read_text(encoding="utf-8")) if judge_check and judge_check.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build(out_dir, catalog, set_name, extra=extra), encoding="utf-8")
+    path.write_text(build(out_dir, catalog, set_name, extra=extra, judge_check=check), encoding="utf-8")
     return path

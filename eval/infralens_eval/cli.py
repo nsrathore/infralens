@@ -304,24 +304,67 @@ def _resume_dir(value: str, servers: list[str] | None) -> Path:
 
 def cmd_judge_check(args: argparse.Namespace) -> None:
     """Runs the real judge on the known cases in eval/judge_cases.yaml and compares with the expected answers."""
-    from .judge import case_messages, judge, load_cases
+    from .judge import case_messages, case_server, case_started, judge, load_cases
 
     catalog = load_catalog()
     cases = [c for c in load_cases() if c.get("expect_judge") and (not args.ids or c["id"] in args.ids)]
-    mismatches, total = 0, 0.0
+    mismatches, total, results = 0, 0.0, []
+    dearest = 0.20  # until a case has been paid for: a guess above any judge call so far
     for case in cases:
-        started = datetime.fromisoformat(case["started_at"].replace("Z", "+00:00"))
-        j = judge(catalog.get(case["scenario"]), started, case["diagnosis"], case_messages(case))
+        if args.max_usd is not None and total + dearest > args.max_usd:
+            print(f"STOP before {case['id']}: ${total:.2f} spent; the next case could pass --max-usd {args.max_usd}")
+            mismatches += 1
+            break
+        j = judge(catalog.get(case["scenario"]), case_started(case), case["diagnosis"], case_messages(case))
+        dearest = max(dearest if results else 0.0, j.cost_usd)
         total += j.cost_usd
         wrong = {k: getattr(j, k) for k, v in case["expect_judge"].items() if getattr(j, k) != v}
         mismatches += bool(wrong)
         print(f"{'OK  ' if not wrong else 'MISS'} {case['id']}: {wrong or ''} ({j.reasoning})", flush=True)
+        results.append(
+            {
+                "id": case["id"],
+                "scenario": case["scenario"],
+                "kind": case.get("kind", "hand-written"),
+                "server": case_server(case),
+                "from_run": case.get("from_run"),
+                "note": case.get("note"),
+                "expected": case["expect_judge"],
+                "missed": wrong,
+                "judge": j.record(),
+            }
+        )
+        if args.json:  # after every case, so a stop part-way keeps what was paid for
+            _write(Path(args.json), _judge_check_result(results, total))
     print(
         f"\n{len(cases) - mismatches}/{len(cases)} as expected with {JUDGE_MODEL} {JUDGE_PROMPT_VERSION}. "
         f"Cost ${total:.2f}"
     )
+    if args.json:
+        print(f"Written to {args.json}")
     if mismatches:
         raise SystemExit(1)
+
+
+def _judge_check_result(results: list[dict], total: float) -> dict:
+    from .judge import JUDGE_EFFORT, prompt_hash
+
+    return {
+        "judge": f"{JUDGE_MODEL} effort={JUDGE_EFFORT} {JUDGE_PROMPT_VERSION} ({prompt_hash()})",
+        "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "cost_usd": round(total, 4),
+        "cases": results,
+    }
+
+
+def cmd_judge_case_copy(args: argparse.Namespace) -> None:
+    """Copies the messages behind from_run cases into eval/judge_cases/, scrubbed. Free."""
+    from .judge import load_cases, write_case_copy
+
+    cases = [c for c in load_cases() if c.get("from_run") and (not args.ids or c["id"] in args.ids)]
+    for case in cases:
+        path = write_case_copy(case)
+        print(f"{case['id']}: {path.stat().st_size:,} bytes -> {path.relative_to(REPO_ROOT)}")
 
 
 def cmd_label(args: argparse.Namespace) -> None:
@@ -362,14 +405,19 @@ def cmd_label_compare(args: argparse.Namespace) -> None:
 
 def cmd_report(args: argparse.Namespace) -> None:
     """docs/RESULTS.md from a results folder. Free: no Claude calls."""
-    from .report import RESULTS_FILE, write
+    from .report import JUDGE_CHECK_FILE, RESULTS_FILE, write
 
     catalog = load_catalog()
     if args.set not in catalog.sets:
         raise SystemExit(f"unknown set '{args.set}'. Known: {', '.join(catalog.sets)}")
     extra = _resume_dir(args.extra, None) if args.extra else None
     path = write(
-        _resume_dir(args.folder, None), catalog, args.set, Path(args.out) if args.out else RESULTS_FILE, extra=extra
+        _resume_dir(args.folder, None),
+        catalog,
+        args.set,
+        Path(args.out) if args.out else RESULTS_FILE,
+        extra=extra,
+        judge_check=Path(args.judge_check) if args.judge_check else JUDGE_CHECK_FILE,
     )
     print(f"Written to {path}")
 
@@ -411,7 +459,13 @@ def main() -> None:
 
     p_jc = sub.add_parser("judge-check", help="run the real judge on eval/judge_cases.yaml (costs a few cents)")
     p_jc.add_argument("ids", nargs="*", help="case ids (default: all with expect_judge)")
+    p_jc.add_argument("--json", help="also write the results here, for `report --judge-check`")
+    p_jc.add_argument("--max-usd", type=float, help="stop before a case that could take the total past this")
     p_jc.set_defaults(func=cmd_judge_check)
+
+    p_jcc = sub.add_parser("judge-case-copy", help="copy from_run cases' messages into eval/judge_cases/ (free)")
+    p_jcc.add_argument("ids", nargs="*", help="case ids (default: every from_run case)")
+    p_jcc.set_defaults(func=cmd_judge_case_copy)
 
     p_label = sub.add_parser("label", help="label saved transcripts yourself, to check the judge (free)")
     p_label.add_argument("folder", help="results folder")
@@ -425,6 +479,7 @@ def main() -> None:
     p_report.add_argument("--set", default="v1", help="scenario set for the main score (default v1)")
     p_report.add_argument("--out", help="where to write (default docs/RESULTS.md)")
     p_report.add_argument("--extra", help="a second results folder, reported apart and never in the score")
+    p_report.add_argument("--judge-check", help="a saved `judge-check --json` result (default eval/judge-check.json)")
     p_report.set_defaults(func=cmd_report)
 
     p_lc = sub.add_parser("label-compare", help="your labels against the judge's grades (free)")

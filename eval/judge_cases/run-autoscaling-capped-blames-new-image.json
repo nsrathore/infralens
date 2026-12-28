@@ -1,0 +1,156 @@
+{
+ "source": "20261224T172846Z-infralens-aws/autoscaling-capped-1-infralens",
+ "server": "infralens",
+ "started_at": "2026-12-24T20:25:53.218973+00:00",
+ "messages": [
+  {
+   "role": "user",
+   "content": "Incident report: Latency on the orders API is 10x normal during a traffic spike. Autoscaling should have handled this. The incident started at 2026-12-24T20:25:53Z; earlier data belongs to past incidents."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "id": "toolu_01PF7wq5VhfPQ5yrokDYeDNL",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "service": "infralens-api"
+     },
+     "name": "ecs_service_health",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01UFNAn6UqwP8tn96wwC51Z9",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "preset": "ecs",
+      "minutesBack": 60
+     },
+     "name": "cloudwatch_metrics",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_0196Sp4G6GwewyswMNREttCC",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "preset": "alb",
+      "minutesBack": 60
+     },
+     "name": "cloudwatch_metrics",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01PF7wq5VhfPQ5yrokDYeDNL",
+     "content": "{\"service\":\"infralens-api\",\"status\":\"ACTIVE\",\"desired\":1,\"running\":1,\"pending\":0,\"taskDefinition\":\"infralens-api:77\",\"circuitBreakerEnabled\":false,\"circuitBreakerRollback\":false,\"healthCheckGracePeriodSeconds\":60,\"autoscaling\":{\"minCapacity\":1,\"maxCapacity\":1},\"deployments\":[{\"id\":\"ecs-svc/2638250647889533658\",\"status\":\"PRIMARY\",\"rolloutState\":\"COMPLETED\",\"rolloutStateReason\":\"ECS deployment ecs-svc/2638250647889533658 completed.\",\"taskDefinition\":\"infralens-api:77\",\"desired\":1,\"running\":1,\"pending\":0,\"failedTasks\":0,\"createdAt\":\"2026-12-24T20:25:59.061Z\",\"updatedAt\":\"2026-12-24T20:28:35.552Z\"}],\"recentEvents\":[{\"at\":\"2026-12-24T20:28:35.579Z\",\"message\":\"(service infralens-api) has reached a steady state.\"},{\"at\":\"2026-12-24T20:28:35.578Z\",\"message\":\"(service infralens-api) (deployment ecs-svc/2638250647889533658) deployment completed.\"},{\"at\":\"2026-12-24T20:27:26.999Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/8262324935617100108) has begun draining connections on 1 tasks.\"},{\"at\":\"2026-12-24T20:27:26.995Z\",\"message\":\"(service infralens-api) deregistered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T20:27:24.708Z\",\"message\":\"(service infralens-api) has stopped 1 running tasks: (task 2c0704d003b440959937a71bc516ae93).\"},{\"at\":\"2026-12-24T20:26:37.222Z\",\"message\":\"(service infralens-api) registered 1 targets in (target-group arn:aws:elasticloadbalancing:us-east-2:123456789012:targetgroup/infralens-sandbox-api/d17dd38aaed7f6bd)\"},{\"at\":\"2026-12-24T20:26:12.696Z\",\"message\":\"(service infralens-api) has started 1 tasks: (task 0967695ab5f74a1f9cc00b72e6373874).\"},{\"at\":\"2026-12-24T20:19:55.091Z\",\"message\":\"(service infralens-api) has reached a steady state.\"},{\"at\":\"2026-12-24T20:19:55.09Z\",\"message\":\"(service infralens-api) (deployment ecs-svc/8262324935617100108) deployment completed.\"},{\"at\":\"2026-12-24T20:18:55.565Z\",\"message\":\"(service infralens-api, taskSet ecs-svc/1353614905437109091) has begun draining connections on 1 tasks.\"}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01UFNAn6UqwP8tn96wwC51Z9",
+     "content": "{\"preset\":\"ecs\",\"from\":\"2026-12-24T19:32:00+00:00\",\"to\":\"2026-12-24T20:33:20.374433+00:00\",\"periodSeconds\":120,\"series\":[{\"resource\":\"infralens-api\",\"metric\":\"CPUUtilization\",\"stat\":\"Average\",\"unit\":\"Percent\",\"status\":\"ok\",\"minimum\":0.0948,\"average\":8.1812,\"maximum\":97.3344,\"latest\":97.3344,\"latestAt\":\"2026-12-24T20:30:00Z\",\"points\":{\"19:34\":1.6879,\"19:36\":5.1406,\"19:38\":3.9764,\"19:40\":1.2345,\"19:42\":1.2096,\"19:44\":1.0822,\"19:46\":1.1336,\"19:48\":0.9129,\"19:50\":1.2777,\"19:52\":0.5907,\"19:54\":0.0948,\"19:56\":1.0339,\"19:58\":0.9258,\"20:00\":1.051,\"20:02\":0.6803,\"20:04\":0.5604,\"20:06\":0.7707,\"20:08\":0.1894,\"20:10\":2.1799,\"20:12\":5.7732,\"20:14\":2.3505,\"20:16\":0.7758,\"20:18\":2.2063,\"20:20\":0.7631,\"20:22\":1.5799,\"20:24\":0.1676,\"20:26\":41.766,\"20:28\":66.0576,\"20:30\":97.3344,\"20:32\":null}},{\"resource\":\"infralens-api\",\"metric\":\"CPUUtilization\",\"stat\":\"Maximum\",\"unit\":\"Percent\",\"status\":\"ok\",\"minimum\":0.1055,\"average\":14.2457,\"maximum\":99.5733,\"latest\":99.3897,\"latestAt\":\"2026-12-24T20:30:00Z\",\"points\":{\"19:34\":7.9883,\"19:36\":24.2428,\"19:38\":6.9863,\"19:40\":1.7501,\"19:42\":1.5628,\"19:44\":1.6086,\"19:46\":2.025,\"19:48\":1.1042,\"19:50\":2.6925,\"19:52\":1.1645,\"19:54\":0.1055,\"19:56\":1.184,\"19:58\":1.0438,\"20:00\":1.2916,\"20:02\":1.3312,\"20:04\":1.4243,\"20:06\":1.3572,\"20:08\":1.1175,\"20:10\":13.097,\"20:12\":18.2406,\"20:14\":8.8016,\"20:16\":2.4925,\"20:18\":11.1801,\"20:20\":1.9774,\"20:22\":8.5574,\"20:24\":0.269,\"20:26\":97.282,\"20:28\":99.5733,\"20:30\":99.3897,\"20:32\":null}},{\"resource\":\"infralens-api\",\"metric\":\"MemoryUtilization\",\"stat\":\"Average\",\"unit\":\"Percent\",\"status\":\"ok\",\"minimum\":1.5015,\"average\":3.1299,\"maximum\":4.7363,\"latest\":3.7109,\"latestAt\":\"2026-12-24T20:30:00Z\",\"points\":{\"19:34\":1.7198,\"19:36\":2.36,\"19:38\":2.9622,\"19:40\":3.3529,\"19:42\":3.7028,\"19:44\":4.2236,\"19:46\":4.2155,\"19:48\":4.2562,\"19:50\":4.4434,\"19:52\":4.4271,\"19:54\":4.4922,\"19:56\":4.6224,\"19:58\":4.6875,\"20:00\":4.7363,\"20:02\":2.4984,\"20:04\":2.0985,\"20:06\":3.1539,\"20:08\":2.2705,\"20:10\":3.0029,\"20:12\":1.9242,\"20:14\":2.4902,\"20:16\":1.5679,\"20:18\":1.9043,\"20:20\":1.8962,\"20:22\":2.0752,\"20:24\":2.4821,\"20:26\":3.1209,\"20:28\":3.9985,\"20:30\":3.7109,\"20:32\":null}},{\"resource\":\"infralens-api\",\"metric\":\"MemoryUtilization\",\"stat\":\"Maximum\",\"unit\":\"Percent\",\"status\":\"ok\",\"minimum\":1.709,\"average\":3.6865,\"maximum\":4.7852,\"latest\":3.8086,\"latestAt\":\"2026-12-24T20:30:00Z\",\"points\":{\"19:34\":2.3438,\"19:36\":2.4414,\"19:38\":3.125,\"19:40\":3.5156,\"19:42\":4.0039,\"19:44\":4.4434,\"19:46\":4.248,\"19:48\":4.2969,\"19:50\":4.4922,\"19:52\":4.4922,\"19:54\":4.4922,\"19:56\":4.6875,\"19:58\":4.6875,\"20:00\":4.7852,\"20:02\":4.7852,\"20:04\":4.7852,\"20:06\":4.7852,\"20:08\":4.2969,\"20:10\":4.2969,\"20:12\":2.6367,\"20:14\":3.125,\"20:16\":2.3926,\"20:18\":2.4902,\"20:20\":1.9531,\"20:22\":2.3438,\"20:24\":2.5879,\"20:26\":4.2969,\"20:28\":4.248,\"20:30\":3.8086,\"20:32\":null}}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_0196Sp4G6GwewyswMNREttCC",
+     "content": "{\"preset\":\"alb\",\"from\":\"2026-12-24T19:32:00+00:00\",\"to\":\"2026-12-24T20:33:20.509406+00:00\",\"periodSeconds\":120,\"series\":[{\"resource\":\"infralens-sandbox\",\"metric\":\"RequestCount\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":0,\"average\":313.3871,\"maximum\":2993,\"latest\":163,\"latestAt\":\"2026-12-24T20:32:00Z\",\"points\":{\"19:34\":6,\"19:36\":24,\"19:38\":112,\"19:40\":112,\"19:42\":115,\"19:44\":113,\"19:46\":113,\"19:48\":114,\"19:50\":113,\"19:52\":46,\"19:54\":4,\"19:56\":114,\"19:58\":114,\"20:00\":113,\"20:02\":106,\"20:04\":114,\"20:06\":113,\"20:08\":31,\"20:10\":0,\"20:12\":58,\"20:14\":31,\"20:16\":15,\"20:18\":0,\"20:20\":0,\"20:22\":1,\"20:24\":0,\"20:26\":2993,\"20:28\":2455,\"20:30\":2409,\"20:32\":163}},{\"resource\":\"infralens-sandbox\",\"metric\":\"TargetResponseTime\",\"stat\":\"Average\",\"unit\":\"Seconds\",\"status\":\"ok\",\"minimum\":0.0021,\"average\":0.0301,\"maximum\":0.1851,\"latest\":0.1433,\"latestAt\":\"2026-12-24T20:32:00Z\",\"points\":{\"19:34\":0.0044,\"19:36\":0.0158,\"19:38\":0.0103,\"19:40\":0.0077,\"19:42\":0.0075,\"19:44\":0.0083,\"19:46\":0.0081,\"19:48\":0.0077,\"19:50\":0.0114,\"19:52\":0.0078,\"19:54\":0.0155,\"19:56\":0.0083,\"19:58\":0.0082,\"20:00\":0.0143,\"20:02\":0.0071,\"20:04\":0.0092,\"20:06\":0.0095,\"20:08\":0.0127,\"20:10\":null,\"20:12\":0.0116,\"20:14\":0.0091,\"20:16\":0.0021,\"20:18\":null,\"20:20\":null,\"20:22\":0.0038,\"20:24\":null,\"20:26\":0.078,\"20:28\":0.1761,\"20:30\":0.1851,\"20:32\":0.1433}},{\"resource\":\"infralens-sandbox\",\"metric\":\"TargetResponseTime\",\"stat\":\"p95\",\"unit\":\"Seconds\",\"status\":\"ok\",\"minimum\":0.0038,\"average\":0.0685,\"maximum\":0.3504,\"latest\":0.3016,\"latestAt\":\"2026-12-24T20:32:00Z\",\"points\":{\"19:34\":0.0069,\"19:36\":0.0511,\"19:38\":0.013,\"19:40\":0.0121,\"19:42\":0.017,\"19:44\":0.0129,\"19:46\":0.0186,\"19:48\":0.0188,\"19:50\":0.0133,\"19:52\":0.0215,\"19:54\":0.0445,\"19:56\":0.0161,\"19:58\":0.0146,\"20:00\":0.0304,\"20:02\":0.0142,\"20:04\":0.0162,\"20:06\":0.018,\"20:08\":0.0371,\"20:10\":null,\"20:12\":0.0301,\"20:14\":0.03,\"20:16\":0.0055,\"20:18\":null,\"20:20\":null,\"20:22\":0.0038,\"20:24\":null,\"20:26\":0.336,\"20:28\":0.3461,\"20:30\":0.3504,\"20:32\":0.3016}},{\"resource\":\"infralens-sandbox\",\"metric\":\"HTTPCode_ELB_5XX_Count\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":3,\"average\":8.2,\"maximum\":18,\"latest\":6,\"latestAt\":\"2026-12-24T20:16:00Z\",\"points\":{\"19:34\":3,\"19:36\":null,\"19:38\":null,\"19:40\":null,\"19:42\":null,\"19:44\":null,\"19:46\":null,\"19:48\":null,\"19:50\":null,\"19:52\":null,\"19:54\":null,\"19:56\":null,\"19:58\":null,\"20:00\":null,\"20:02\":null,\"20:04\":null,\"20:06\":null,\"20:08\":null,\"20:10\":null,\"20:12\":3,\"20:14\":18,\"20:16\":6,\"20:18\":null,\"20:20\":null,\"20:22\":null,\"20:24\":null,\"20:26\":null,\"20:28\":null,\"20:30\":null,\"20:32\":null}},{\"resource\":\"infralens-sandbox\",\"metric\":\"HTTPCode_ELB_504_Count\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":3,\"average\":8.2,\"maximum\":18,\"latest\":6,\"latestAt\":\"2026-12-24T20:16:00Z\",\"points\":{\"19:34\":3,\"19:36\":null,\"19:38\":null,\"19:40\":null,\"19:42\":null,\"19:44\":null,\"19:46\":null,\"19:48\":null,\"19:50\":null,\"19:52\":null,\"19:54\":null,\"19:56\":null,\"19:58\":null,\"20:00\":null,\"20:02\":null,\"20:04\":null,\"20:06\":null,\"20:08\":null,\"20:10\":null,\"20:12\":3,\"20:14\":18,\"20:16\":6,\"20:18\":null,\"20:20\":null,\"20:22\":null,\"20:24\":null,\"20:26\":null,\"20:28\":null,\"20:30\":null,\"20:32\":null}},{\"resource\":\"infralens-sandbox\",\"metric\":\"HTTPCode_Target_5XX_Count\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"no data\",\"points\":{}},{\"resource\":\"infralens-sandbox\",\"metric\":\"HTTPCode_Target_4XX_Count\",\"stat\":\"Sum\",\"unit\":\"Count\",\"status\":\"ok\",\"minimum\":1,\"average\":1.25,\"maximum\":2,\"latest\":1,\"latestAt\":\"2026-12-24T20:28:00Z\",\"points\":{\"19:34\":2,\"19:36\":1,\"19:38\":null,\"19:40\":null,\"19:42\":1,\"19:44\":null,\"19:46\":null,\"19:48\":null,\"19:50\":1,\"19:52\":1,\"19:54\":null,\"19:56\":null,\"19:58\":null,\"20:00\":null,\"20:02\":2,\"20:04\":null,\"20:06\":null,\"20:08\":null,\"20:10\":null,\"20:12\":null,\"20:14\":null,\"20:16\":null,\"20:18\":null,\"20:20\":null,\"20:22\":1,\"20:24\":null,\"20:26\":null,\"20:28\":1,\"20:30\":null,\"20:32\":null}}]}",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "signature": "CAQSkgYKEAgkGAI4AUIIdGhpbmtpbmcSDEnfJlht3AFlkDXkuhoMDdlSWj1pzESLdzTgIjAwv7AP78Ub4XJzkg/PYA9Kr/y45ntNHpq/sRvkKi9SISeWao+QoQGTJTRI3qfjz8wqrwV+sBQyDaSZ9HWHxbznSyMRLT0JBWef26lX+TV26ZbILSAApL34umX6wLxw6K9X1SF+gf1suAX1NMmli7eYbixhobrYcWxoRr4pJ8rO4nuzSWg/3WL9Hqi0+m1qaheYAgCYz3RqcTGEZk+otRe3Fq9PaR/mmIBJz0Rooc2XE+BXm9EWJEY0w35yhMRIpWz9x49TZ4UnyIUi0EUiOvgmE+VWCJsrOHCVKlC4DjNAfhjmd688Ra3lf7k+wE5Hlv8caFJiBHzN958pNMYXtcECphK1JuD4NwZ7vPHkjoFjjs1PLXD4NtxD0yF87qz+8f5iOUxWd09qcRWhYv6HT94sia49wK16zEl3P9FK+2RtsmwIpmMKpv+3qZ8YFBp6VIHj3P2YK4xBeGWOSCQKamSglLdCmU0tamZOuDrY4n5L8sIGxKaHrEjSmI85dP4ft3uicyy2uJVtmTfPIBbRHRuxyZVrZT9O6S30ySwWvibEIJWsbXdZ08TqGS3b/PCyMk67VPDRGLq5RLKurW0jitm7LRzNCheoXTKopi4NNLRhVJghAAVh9sJAuFJ7wxUj5KJB8+JdUu1PvD0Fx66CLqDP4EOKJJXdfup0MAoJkN0gxA3c8Y2Y7/rvunaU4795ydZ5P1MtTtfzgtxd9xzP+TQpNKdgMdkH+rW0ayDqv/32NvLIr0LzeyY44lR/iaqZdKWQ2ziwYdoUmwNirK2IrjfHA8aC994U/8URgwfPZJ3Zc9HiHGlh8vaDN3luP3L6fqNqVIIrbbCKIeVgHOWEigICnZbM4BNe9+bBDVIoT8NQM6SBqrs4BxM+B+LeuHcuDZ/DJzwZp7/LYrkCFPdFAZRbk0XkbulMo/DlNC+BNLN3kV6Jm1Kh83e5P5oFSLBCos8RHiaCub5UKAv4EkQmLovlDHUYAQ==",
+     "thinking": "",
+     "type": "thinking"
+    },
+    {
+     "id": "toolu_011Q2CVMJtE6mP2ZhMXYat7Q",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:77"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_015kmpEGspARgAQfHNz9h6fu",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "taskDefinition": "infralens-api:76"
+     },
+     "name": "ecs_task_definition",
+     "type": "tool_use",
+     "toolset_name": null
+    },
+    {
+     "id": "toolu_01FpQ1AQeKwWUR4VXtG8c4f5",
+     "caller": {
+      "type": "direct"
+     },
+     "input": {
+      "minutesBack": 15
+     },
+     "name": "logs_recent_errors",
+     "type": "tool_use",
+     "toolset_name": null
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_011Q2CVMJtE6mP2ZhMXYat7Q",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:77\",\"family\":\"infralens-api\",\"revision\":77,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"ORDERS_TABLE\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"WORK_SECONDS\":\"0\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-Is6yAq\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_015kmpEGspARgAQfHNz9h6fu",
+     "content": "{\"arn\":\"arn:aws:ecs:us-east-2:123456789012:task-definition/infralens-api:76\",\"family\":\"infralens-api\",\"revision\":76,\"cpu\":\"512\",\"memory\":\"1024\",\"taskRoleArn\":\"arn:aws:iam::123456789012:role/infralens-sandbox-task\",\"containers\":[{\"name\":\"api\",\"image\":\"123456789012.dkr.ecr.us-east-2.amazonaws.com/infralens-sandbox:latest\",\"cpu\":0,\"envVarNames\":[\"APP_PROFILE\",\"AWS_REGION\",\"ORDERS_TABLE\",\"PORT\",\"QUEUE_URL\",\"WORKER_QUEUE_URL\",\"WORK_SECONDS\"],\"safeEnvValues\":{\"PORT\":\"8080\",\"WORKER_QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"QUEUE_URL\":\"https://sqs.us-east-2.amazonaws.com/123456789012/infralens-orders\",\"WORK_SECONDS\":\"0\"},\"secretRefs\":[{\"name\":\"API_KEY\",\"valueFrom\":\"arn:aws:secretsmanager:us-east-2:123456789012:secret:infralens/api-key-Is6yAq\"}],\"containerPorts\":[8080]}]}",
+     "is_error": false
+    },
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01FpQ1AQeKwWUR4VXtG8c4f5",
+     "content": "{\"logGroup\":\"/ecs/infralens-sandbox/api\",\"query\":\"fields @timestamp, coalesce(Message, message, @message) as msg, substr(Exception, 0, 200) as exception\\n| filter @message like /(?i)(error|exception|fatal|warn|timeout|throttl|denied|oom|killed)/\\n| stats count(*) as hits, latest(@timestamp) as last_seen by msg, exception\\n| sort hits desc | limit 25\",\"from\":\"2026-12-24T20:18:22.62585+00:00\",\"to\":\"2026-12-24T20:33:22.62585+00:00\",\"rowCount\":0,\"rows\":[]}",
+     "is_error": false
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "citations": null,
+     "text": "VERDICT: fault\nROOT CAUSE: Autoscaling for infralens-api is capped at minCapacity=1 and maxCapacity=1, so the service could not scale out during the spike. The single 0.5 vCPU task saturated its CPU, and that caused the latency increase.\nEVIDENCE:\n- `ecs_service_health` shows autoscaling min 1 and max 1, with desired, running and pending counts of 1, 1 and 0. The service stayed at one task through the spike.\n- `cloudwatch_metrics` (ecs) shows average CPU rising from about 1% at 20:24 to 41.8% at 20:26, 66% at 20:28 and 97.3% at 20:30. Maximum CPU was about 99%. Memory stayed at about 4%, so CPU is the bottleneck.\n- `cloudwatch_metrics` (alb) shows requests rising from about 0 to 113 per 2 minutes before the spike to 2993, 2455 and 2409 per 2 minutes from 20:26. Average target response time rose from about 0.008s to 0.18s, and p95 rose from about 0.015s to about 0.35s. That is roughly 10x or more.\n- `ecs_task_definition` shows revisions 76 and 77 are identical (cpu 512, memory 1024, same environment), so the deployment at 20:25 did not change the configuration. `logs_recent_errors` shows no application errors in the last 15 minutes, and there were no target 5XX responses. The problem is capacity, not a failing application.\n- The earlier ELB 504s at 20:12\u201320:16 came before the incident start time, so I treated them as belonging to a past incident.\n\nCONFIDENCE: high\nSUGGESTED FIX: Raise the service's autoscaling maxCapacity (for example to 4 or more) and keep a CPU target-tracking policy, so the service scales out when CPU is high. Consider a minCapacity of 2 for headroom, and consider a larger task CPU size.",
+     "type": "text"
+    }
+   ]
+  }
+ ]
+}

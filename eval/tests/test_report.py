@@ -160,3 +160,35 @@ def test_a_sample_with_no_wrong_runs_says_what_the_check_cannot_show(tmp_path, c
     labels = {"run/oom-kill-1-aws": {"root_cause_correct": True, "blamed_distractor": False}}
     text = build(out, catalog, "main", labels=labels)
     assert "It cannot show the judge would catch a bad one" in text
+
+
+def test_the_judge_check_section_counts_catches_by_kind_and_server_and_explains_misses(folder, catalog):
+    def case(cid, kind, server, missed=None):
+        return {
+            "id": cid,
+            "scenario": "oom-kill",
+            "kind": kind,
+            "server": server,
+            "note": f"note for {cid}",
+            "expected": {"root_cause_correct": False},
+            "missed": missed or {},
+            "judge": {"reasoning": f"reasoning for {cid}"},
+        }
+
+    check = {
+        "judge": "claude-opus-5-5 effort=high judge-v1 (e337e7d287e2)",
+        "date": "2026-12-28T20:00:00Z",
+        "cost_usd": 1.2,
+        "cases": [
+            case("a", "wrong_component", "infralens"),
+            case("b", "wrong_component", "aws", missed={"root_cause_correct": True}),
+            case("c", "control", "aws"),
+        ],
+    }
+    text = build(folder, catalog, "main", labels={}, judge_check=check)
+    section = text.split("## The judge against known wrong answers")[1].split("## Not in the main score")[0]
+    assert "| Wrong component | 1/1 | 0/1 | 1/2 |" in section
+    assert "**1 of 2** known-wrong or doctored answers" in section
+    assert "- **b** (AWS server, oom-kill). note for b. it said root cause correct = yes, expected no." in section
+    assert "reasoning for b" in section and "the judge was not changed for them" in section
+    assert "Not run yet" in build(folder, catalog, "main", labels={})

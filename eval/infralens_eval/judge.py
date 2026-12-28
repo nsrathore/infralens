@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from .catalog import REPO_ROOT, Scenario
@@ -252,8 +254,106 @@ def load_cases(path=JUDGE_CASES_FILE) -> list[dict[str, Any]]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))["cases"]
 
 
+# Cases with `from_run` take a real run's messages. The results folders are not in git, so `judge-case-copy`
+# keeps a cleaned copy in eval/judge_cases/<case id>.json, and that copy wins when it exists.
+CASE_COPIES_DIR = REPO_ROOT / "eval" / "judge_cases"
+CASE_RUNS_DIR = REPO_ROOT / "eval" / "results" / "20261224T172846Z-infralens-aws"  # bench-v1, the main folder
+PLACEHOLDER_ACCOUNT = "123456789012"
+_ACCOUNT = re.compile(r"(?<!\d)\d{12}(?!\d)")
+_KEYS = [
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),  # access key ids
+    re.compile(r"(?i)(secret_?access_?key|session_?token|api[_-]?key)([\"':=\s]+)[A-Za-z0-9/+=]{16,}"),
+]
+
+
+def scrub(text: str) -> str:
+    """Account numbers become the placeholder; anything that looks like a key is removed."""
+    text = _ACCOUNT.sub(PLACEHOLDER_ACCOUNT, text)
+    text = _KEYS[0].sub("[removed key]", text)
+    return _KEYS[1].sub(lambda m: f"{m.group(1)}{m.group(2)}[removed key]", text)
+
+
+def leftover_accounts(text: str) -> list[str]:
+    return sorted({m for m in _ACCOUNT.findall(text) if m != PLACEHOLDER_ACCOUNT})
+
+
+def _run_folder(case: dict[str, Any]) -> Path:
+    folder = case.get("from_folder")
+    return CASE_RUNS_DIR if not folder else REPO_ROOT / "eval" / "results" / folder
+
+
+def case_copy(case: dict[str, Any], copies: Path = CASE_COPIES_DIR) -> dict[str, Any]:
+    """The run behind a from_run case: its cleaned copy if one exists, else the saved run, cleaned the same way.
+    {"source", "server", "started_at", "messages"}."""
+    path = copies / f"{case['id']}.json"
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    run = _run_folder(case) / f"{case['from_run']}.json"
+    if not run.exists():
+        raise FileNotFoundError(f"{case['id']}: no copy at {path} and no run at {run}; run judge-case-copy")
+    payload = json.loads(run.read_text(encoding="utf-8"))
+    copy = {
+        "source": f"{run.parent.name}/{run.stem}",
+        "server": payload["server"],
+        "started_at": payload["injected_at"],
+        "messages": payload["messages"],
+    }
+    text = scrub(json.dumps(copy))
+    if left := leftover_accounts(text):
+        raise ValueError(f"{case['id']}: account numbers left after scrubbing: {left}")
+    return json.loads(text)
+
+
+def write_case_copy(case: dict[str, Any], copies: Path = CASE_COPIES_DIR) -> Path:
+    """Copies a from_run case's messages into eval/judge_cases/<id>.json, scrubbed; refuses a leftover account."""
+    copies.mkdir(parents=True, exist_ok=True)
+    path = copies / f"{case['id']}.json"
+    if path.exists():
+        path.unlink()  # copy afresh from the run
+    text = json.dumps(case_copy(case, copies), indent=1)
+    if left := leftover_accounts(text):
+        raise ValueError(f"{case['id']}: account numbers left after scrubbing: {left}")
+    path.write_text(text + "\n", encoding="utf-8")
+    return path
+
+
+def _drop_calls(messages: list[dict[str, Any]], numbers: set[int]) -> list[dict[str, Any]]:
+    """The messages without the given tool calls (numbered as the judge numbers them), use and result alike."""
+    ids, n = set(), 0
+    for m in messages:
+        for b in m.get("content") if isinstance(m.get("content"), list) else []:
+            if b.get("type") == "tool_use":
+                n += 1
+                if n in numbers:
+                    ids.add(b["id"])
+    if len(ids) != len(numbers):
+        raise ValueError(f"drop_calls {sorted(numbers)}: only {n} tool calls")
+    out = []
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            kept = [b for b in content if b.get("id") not in ids and b.get("tool_use_id") not in ids]
+            if not kept:
+                continue
+            m = {**m, "content": kept}
+        out.append(m)
+    return out
+
+
+def case_started(case: dict[str, Any]) -> datetime:
+    when = case.get("started_at") or case_copy(case)["started_at"]
+    return datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+
+
+def case_server(case: dict[str, Any]) -> str:
+    return case_copy(case)["server"] if case.get("from_run") else "hand-written"
+
+
 def case_messages(case: dict[str, Any]) -> list[dict[str, Any]]:
-    """A case's tool calls as the investigator's message history (tool_use, then tool_result)."""
+    """A case's message history: a real run's (less any drop_calls), or its tool calls (tool_use, then
+    tool_result)."""
+    if case.get("from_run"):
+        return _drop_calls(case_copy(case)["messages"], set(case.get("drop_calls") or []))
     messages: list[dict[str, Any]] = [{"role": "user", "content": "Incident report"}]
     for i, call in enumerate(case.get("tool_calls") or [], start=1):
         use = {"type": "tool_use", "id": f"t{i}", "name": call["tool"], "input": call.get("input") or {}}
