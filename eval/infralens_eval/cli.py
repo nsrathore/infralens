@@ -177,6 +177,25 @@ def cmd_run(args: argparse.Namespace) -> None:
             )
         )
 
+    if args.no_investigate:  # step 3.5: prove each injection produces its fault, no Claude calls at all
+        checks = out_dir / "injection-checks"  # a subfolder, so no results reader takes these for transcripts
+        checks.mkdir(exist_ok=True)
+        for scenario in selected:
+            print(f"[{scenario.id}] injecting, no investigation", flush=True)
+            with start_incident(scenario) as incident:
+                record = {
+                    "scenario": scenario.id,
+                    "injected_at": incident.injected_at.isoformat(),
+                    "ready": asdict(incident.ready),
+                    "load": incident.load_stats(),
+                    "provenance": common,
+                }
+            apply_baseline(args.region)  # raises RestoreError, naming the check, if restore did not take
+            record["restored"] = True
+            (checks / f"{scenario.id}.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
+        print(f"No investigations run, nothing spent. Injection checks in {checks}")
+        return
+
     rows: list[dict[str, Any]] = []
     runs = order_runs(selected, args.trials)
     planned = [f"{s.id}#{t}@{server}" for s, t in runs for server in servers]
@@ -509,6 +528,11 @@ def main() -> None:
     )
     p_run.add_argument("--max-usd", type=float, default=None, help="stop the run once Claude spend reaches this")
     p_run.add_argument("--resume", metavar="FOLDER", help="results folder of an earlier run: skip runs with a result")
+    p_run.add_argument(
+        "--no-investigate",
+        action="store_true",
+        help="inject, wait for ready, record what the check saw, restore; no investigators, no Claude calls",
+    )
     p_run.set_defaults(func=cmd_run)
 
     args = parser.parse_args()
