@@ -134,3 +134,29 @@ def test_other_sets_are_reported_apart_and_the_page_names_no_home_folder(folder,
     assert "`fd258a0` (16 transcripts), `76cc591` (8 transcripts)" in text  # poison too: every run in the folder
     assert "**Access denied, AWS server:** `dynamodb:Scan`." in text
     assert "Not labeled yet" in text
+
+
+def test_a_second_folder_is_reported_apart_with_why_and_failed_injections(folder, catalog, tmp_path):
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    for server in ("infralens", "aws"):
+        _save(extra, "poison-message-no-dlq", 1, server, ready={"detail": "no_redrive_policy: no redrive policy"})
+        (extra / f"oom-kill-1-{server}.error.json").write_text(
+            json.dumps({"scenario": "oom-kill", "server": server, "ready": {"detail": "0 responses with 500"}})
+        )
+    text = build(folder, catalog, "main", labels={}, extra=extra)
+    section = text.split("## Runs outside the main score (extra)")[1]
+    assert "| poison-message-no-dlq | 1/1 | 1/1 | 1/1 | 1/1 | in all six bench-v1 runs" in section
+    assert "`no_redrive_policy: no redrive policy`" in section
+    assert "- **`broken`** (poison-message-no-dlq)" not in text  # present in the main folder, so listed there
+    main_only = build(folder, catalog, "main", labels={})
+    assert "## Runs outside the main score" not in main_only
+
+
+def test_a_sample_with_no_wrong_runs_says_what_the_check_cannot_show(tmp_path, catalog):
+    out = tmp_path / "run"
+    out.mkdir()
+    _save(out, "oom-kill", 1, "aws", judge={"root_cause_correct": True, "blamed_distractor": False, "correct": True})
+    labels = {"run/oom-kill-1-aws": {"root_cause_correct": True, "blamed_distractor": False}}
+    text = build(out, catalog, "main", labels=labels)
+    assert "It cannot show the judge would catch a bad one" in text

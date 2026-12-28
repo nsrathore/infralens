@@ -367,7 +367,10 @@ def cmd_report(args: argparse.Namespace) -> None:
     catalog = load_catalog()
     if args.set not in catalog.sets:
         raise SystemExit(f"unknown set '{args.set}'. Known: {', '.join(catalog.sets)}")
-    path = write(_resume_dir(args.folder, None), catalog, args.set, Path(args.out) if args.out else RESULTS_FILE)
+    extra = _resume_dir(args.extra, None) if args.extra else None
+    path = write(
+        _resume_dir(args.folder, None), catalog, args.set, Path(args.out) if args.out else RESULTS_FILE, extra=extra
+    )
     print(f"Written to {path}")
 
 
@@ -421,6 +424,7 @@ def main() -> None:
     p_report.add_argument("folder", help="results folder")
     p_report.add_argument("--set", default="v1", help="scenario set for the main score (default v1)")
     p_report.add_argument("--out", help="where to write (default docs/RESULTS.md)")
+    p_report.add_argument("--extra", help="a second results folder, reported apart and never in the score")
     p_report.set_defaults(func=cmd_report)
 
     p_lc = sub.add_parser("label-compare", help="your labels against the judge's grades (free)")
