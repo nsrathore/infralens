@@ -23,12 +23,11 @@ resource "aws_dynamodb_table" "orders" {
     }
   }
 
-  # Incident dynamodb-throttling caps on-demand write throughput.
-  dynamic "on_demand_throughput" {
-    for_each = var.dynamodb_max_write_request_units == null ? [] : [1]
-    content {
-      max_write_request_units = var.dynamodb_max_write_request_units
-    }
+  # Incident dynamodb-throttling caps on-demand write throughput. The block is always present: dropping it makes
+  # the provider send an UpdateTable with nothing in it (ValidationException), so restore could never lift the
+  # cap. -1 is how DynamoDB removes the maximum ("set the value ... to -1", API_OnDemandThroughput).
+  on_demand_throughput {
+    max_write_request_units = coalesce(var.dynamodb_max_write_request_units, -1)
   }
 }
 
