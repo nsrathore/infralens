@@ -159,7 +159,9 @@ def cmd_run(args: argparse.Namespace) -> None:
         injected_at = datetime.now(UTC)
         inject(scenario, args.region)
         with LoadGenerator(base_url, scenario.load) as load:
-            ctx = ReadyContext(clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}))
+            ctx = ReadyContext(
+                clients, out, injected_at, load_stats=lambda: dict(load.stats.by_status or {}), region=args.region
+            )
             ready = wait_until_ready(scenario.ready_when, ctx, scenario.ready_timeout_seconds)
             print(f"  {'ready' if ready.ready else 'NOT READY'} after {ready.seconds:.0f}s: {ready.detail}", flush=True)
             yield Incident(injected_at, ready, lambda: asdict(load.stats))

@@ -54,7 +54,11 @@ class Iam:
     def __init__(self, decision="allowed"):
         self.decision = decision
 
-    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames, ContextEntries):
+        # without the Region the project's SCPs make every answer explicitDeny
+        assert ContextEntries == [
+            {"ContextKeyName": "aws:RequestedRegion", "ContextKeyValues": ["us-east-2"], "ContextKeyType": "string"}
+        ]
         assert PolicySourceArn == OUTPUTS["execution_role_arn"] and ActionNames == ["ecr:GetAuthorizationToken"]
         return {"EvaluationResults": [{"EvalDecision": self.decision}]}
 

@@ -82,7 +82,11 @@ class Iam:
     def __init__(self, decisions=None):
         self.decisions = decisions or {}
 
-    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames, ContextEntries):
+        # without the Region the project's SCPs make every answer explicitDeny
+        assert ContextEntries == [
+            {"ContextKeyName": "aws:RequestedRegion", "ContextKeyValues": ["us-east-2"], "ContextKeyType": "string"}
+        ]
         assert PolicySourceArn == OUTPUTS["execution_role_arn"]
         return {"EvaluationResults": [{"EvalDecision": self.decisions.get(ActionNames[0], "allowed")}]}
 
@@ -359,6 +363,7 @@ def test_role_denied_asks_the_policy_simulator():
     assert is_ready(raw, iam=Iam({"ecr:GetAuthorizationToken": "implicitDeny"}))
     ok, detail = check(parse_ready_when(raw), ctx())
     assert not ok and detail == "execution role, ecr:GetAuthorizationToken: allowed"
+    assert not is_ready(raw, iam=Iam({"ecr:GetAuthorizationToken": "explicitDeny"}))  # denied by something else
 
 
 def test_env_table_missing_needs_the_newest_revision_to_name_a_table_that_does_not_exist():

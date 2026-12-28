@@ -110,7 +110,7 @@ def apply_baseline(
     purge_queues(c["sqs"], queues, wait)
     wait("queues empty", lambda: queues_empty(c["sqs"], queues))
     wait("redrive policy on the orders queue", lambda: _redrive_back(c["sqs"], out["orders_queue_url"]))
-    wait("public IP, ECR pull and orders table back", lambda: baseline_config(c, out))
+    wait("public IP, ECR pull and orders table back", lambda: baseline_config(c, out, region))
     wait(
         "targets healthy and alarms OK",
         lambda: _both(
@@ -127,14 +127,14 @@ def _redrive_back(sqs: Any, queue_url: str) -> Check:
     return policy is not None, "redrive policy set" if policy else "the orders queue has no redrive policy"
 
 
-def baseline_config(c: dict[str, Any], out: dict[str, Any]) -> Check:
+def baseline_config(c: dict[str, Any], out: dict[str, Any], region: str = "us-east-2") -> Check:
     """What no-public-ip-pull-fails, execution-role-cannot-pull and orders-table-renamed change, read back."""
     from .ready import assign_public_ip, role_allowed, table_exists, task_env
 
     problems = []
     if (ip := assign_public_ip(c["ecs"], out["cluster"], out["service"])) != "ENABLED":
         problems.append(f"assignPublicIp {ip}")
-    if (pull := role_allowed(c["iam"], out["execution_role_arn"], "ecr:GetAuthorizationToken")) != "allowed":
+    if (pull := role_allowed(c["iam"], out["execution_role_arn"], "ecr:GetAuthorizationToken", region)) != "allowed":
         problems.append(f"execution role ecr:GetAuthorizationToken {pull}")
     service = c["ecs"].describe_services(cluster=out["cluster"], services=[out["service"]])["services"][0]
     table = task_env(c["ecs"], service["taskDefinition"], "ORDERS_TABLE")

@@ -89,6 +89,7 @@ class ReadyContext:
     injected_at: datetime  # taken just before inject, UTC
     load_stats: Callable[[], dict[int, int]] = dict  # responses so far by HTTP status
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    region: str = "us-east-2"  # the selected Region, for the IAM simulator's aws:RequestedRegion
 
 
 @dataclass
@@ -286,15 +287,25 @@ def public_ip(ctx: ReadyContext, assign: str) -> Check:
     return seen == assign, f"assignPublicIp {seen}"
 
 
-def role_allowed(iam: Any, role_arn: str, action: str) -> str:
-    """The IAM policy simulator's decision for the role and action on any resource: allowed, implicitDeny, ..."""
-    results = iam.simulate_principal_policy(PolicySourceArn=role_arn, ActionNames=[action])["EvaluationResults"]
+def role_allowed(iam: Any, role_arn: str, action: str, region: str = "us-east-2") -> str:
+    """The IAM policy simulator's decision for the role and action on any resource: allowed, implicitDeny, ...
+
+    The simulator also applies the project's service control policies, which deny any request outside the
+    selected Region. Without aws:RequestedRegion every action reads explicitDeny, so the Region is always given."""
+    results = iam.simulate_principal_policy(
+        PolicySourceArn=role_arn,
+        ActionNames=[action],
+        ContextEntries=[
+            {"ContextKeyName": "aws:RequestedRegion", "ContextKeyValues": [region], "ContextKeyType": "string"}
+        ],
+    )["EvaluationResults"]
     return results[0]["EvalDecision"]
 
 
 def role_denied(ctx: ReadyContext, role: str, action: str) -> Check:
-    decision = role_allowed(ctx.clients["iam"], ctx.outputs[ROLES[role]], action)
-    return decision != "allowed", f"{role} role, {action}: {decision}"
+    decision = role_allowed(ctx.clients["iam"], ctx.outputs[ROLES[role]], action, ctx.region)
+    # implicitDeny only: an explicitDeny would mean something other than the missing policy denies it
+    return decision == "implicitDeny", f"{role} role, {action}: {decision}"
 
 
 def task_env(ecs: Any, task_definition: str, name: str) -> str | None:
