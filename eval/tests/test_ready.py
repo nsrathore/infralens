@@ -25,6 +25,7 @@ OUTPUTS = {
     "alarm_names": [
         f"infralens-sandbox-{a}" for a in ("alb-5xx", "target-5xx", "unhealthy-targets", "dlq-depth", "queue-age")
     ],
+    "execution_role_arn": "arn:aws:iam::123456789012:role/infralens-sandbox-execution",
 }
 
 
@@ -39,9 +40,10 @@ def task(rev, minutes_after, exit_code=None, reason="Task failed ELB health chec
 
 
 class Ecs:
-    def __init__(self, tasks=(), deployments=None, events=(), newest=9):
+    def __init__(self, tasks=(), deployments=None, events=(), newest=9, public_ip="ENABLED", env=None):
         self.tasks, self.events, self.newest = list(tasks), list(events), newest
         self.deployments = deployments or [{"rolloutState": "COMPLETED", "taskDefinition": f"{TD}:{newest}"}]
+        self.public_ip, self.env = public_ip, env or {"ORDERS_TABLE": "infralens-orders"}
 
     def describe_services(self, **_):
         primary = self.deployments[0]["taskDefinition"]
@@ -53,13 +55,20 @@ class Ecs:
                     "events": self.events,
                     "runningCount": 1,
                     "pendingCount": 0,
+                    "networkConfiguration": {"awsvpcConfiguration": {"assignPublicIp": self.public_ip}},
                 }
             ]
         }
 
     def describe_task_definition(self, taskDefinition):
-        assert taskDefinition == "infralens-api"
-        return {"taskDefinition": {"taskDefinitionArn": f"{TD}:{self.newest}"}}
+        assert taskDefinition in ("infralens-api", f"{TD}:{self.newest}")
+        env = [{"name": k, "value": v} for k, v in self.env.items()]
+        return {
+            "taskDefinition": {
+                "taskDefinitionArn": f"{TD}:{self.newest}",
+                "containerDefinitions": [{"name": "api", "environment": env}],
+            }
+        }
 
     def list_tasks(self, **kwargs):
         assert kwargs["desiredStatus"] == "STOPPED" and kwargs["serviceName"] == "infralens-api"
@@ -67,6 +76,29 @@ class Ecs:
 
     def describe_tasks(self, tasks, **_):
         return {"tasks": [self.tasks[int(i)] for i in tasks]}
+
+
+class Iam:
+    def __init__(self, decisions=None):
+        self.decisions = decisions or {}
+
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+        assert PolicySourceArn == OUTPUTS["execution_role_arn"]
+        return {"EvaluationResults": [{"EvalDecision": self.decisions.get(ActionNames[0], "allowed")}]}
+
+
+class Dynamo:
+    class exceptions:  # noqa: N801 - mirrors the boto3 client attribute
+        class ResourceNotFoundException(Exception):
+            pass
+
+    def __init__(self, tables=("infralens-orders",)):
+        self.tables = set(tables)
+
+    def describe_table(self, TableName):
+        if TableName not in self.tables:
+            raise self.exceptions.ResourceNotFoundException(TableName)
+        return {"Table": {"TableName": TableName}}
 
 
 class Cw:
@@ -105,8 +137,15 @@ class Logs:
         return {"events": [{"message": "x"}] if filterPattern.strip('"') in self.present else []}
 
 
-def ctx(ecs=None, cw=None, sqs=None, logs=None, stats=None, minutes_since=10):
-    clients = {"ecs": ecs or Ecs(), "cloudwatch": cw or Cw(), "sqs": sqs or Sqs(0), "logs": logs or Logs(())}
+def ctx(ecs=None, cw=None, sqs=None, logs=None, stats=None, minutes_since=10, iam=None, dynamodb=None):
+    clients = {
+        "ecs": ecs or Ecs(),
+        "cloudwatch": cw or Cw(),
+        "sqs": sqs or Sqs(0),
+        "logs": logs or Logs(()),
+        "iam": iam or Iam(),
+        "dynamodb": dynamodb or Dynamo(),
+    }
     return ReadyContext(
         clients, OUTPUTS, T0, load_stats=lambda: dict(stats or {}), now=lambda: T0 + timedelta(minutes=minutes_since)
     )
@@ -137,6 +176,9 @@ def test_every_scenario_has_a_valid_ready_when():
         {"check": "queue_depth", "queue": "payments", "more_than": 1},
         {"check": "logs_contain", "all": []},
         {"check": "no_redrive_policy", "queue": "payments"},
+        {"check": "public_ip", "assign": "OFF"},
+        {"check": "role_denied", "role": "task", "action": "ecr:GetAuthorizationToken"},
+        {"check": "env_table_missing"},
         {"check": "all_of", "checks": [{"check": "exit_code", "code": 137}]},  # needs two
         {"check": "all_of", "checks": [{"check": "exit_code", "code": 137}, {"check": "vibes"}]},
         {
@@ -301,3 +343,56 @@ def test_wait_gives_up_and_says_what_it_saw():
     assert not result.ready
     assert 900 <= result.seconds < 900 + READY_POLL_SECONDS
     assert "exit_code not met after 15 minutes" in result.detail and "[0]" in result.detail
+
+
+# ---------------------------------------------------------------- the held-out incidents' own checks
+
+
+def test_public_ip_reads_the_services_network_configuration():
+    raw = {"check": "public_ip", "assign": "DISABLED"}
+    assert is_ready(raw, ecs=Ecs(public_ip="DISABLED"))
+    assert not is_ready(raw, ecs=Ecs(public_ip="ENABLED"))
+
+
+def test_role_denied_asks_the_policy_simulator():
+    raw = {"check": "role_denied", "role": "execution", "action": "ecr:GetAuthorizationToken"}
+    assert is_ready(raw, iam=Iam({"ecr:GetAuthorizationToken": "implicitDeny"}))
+    ok, detail = check(parse_ready_when(raw), ctx())
+    assert not ok and detail == "execution role, ecr:GetAuthorizationToken: allowed"
+
+
+def test_env_table_missing_needs_the_newest_revision_to_name_a_table_that_does_not_exist():
+    raw = {"check": "env_table_missing", "env": "ORDERS_TABLE"}
+    renamed = Ecs(env={"ORDERS_TABLE": "infralens-orders-v2"})
+    ok, detail = check(parse_ready_when(raw), ctx(ecs=renamed))
+    assert ok and detail == "infralens-api:9 ORDERS_TABLE=infralens-orders-v2, no such table"
+    assert not is_ready(raw)  # the real table exists
+    assert not is_ready(raw, ecs=Ecs(env={"OTHER": "x"}))
+
+
+def test_every_held_out_incident_checks_its_change_in_aws_as_well_as_the_symptom():
+    catalog = load_catalog()
+    own = {"public_ip", "role_denied", "env_table_missing"}
+    symptoms = {"stopped_tasks", "responses"}
+    for s in catalog.named_set("v1-heldout"):
+        checks = {c.check for c in s.ready_when.params["checks"]}
+        assert s.ready_when.check == "all_of" and checks & own and checks & symptoms, s.id
+    renamed = catalog.get("orders-table-renamed")
+    assert renamed.ground_truth.distractors and "pricing-cache" in renamed.ready_when.params["checks"][2].params["all"]
+
+
+def test_the_held_out_incidents_are_ready_only_when_both_the_change_and_the_symptom_are_there():
+    catalog = load_catalog()
+    stopped = [task(9, 1, reason="ResourceInitializationError: unable to pull secrets"), task(9, 2)]
+    no_ip = catalog.get("no-public-ip-pull-fails").ready_when
+    assert check(no_ip, ctx(ecs=Ecs(stopped, public_ip="DISABLED")))[0]
+    assert not check(no_ip, ctx(ecs=Ecs(stopped, public_ip="ENABLED")))[0]  # tasks failing for another reason
+    pull = catalog.get("execution-role-cannot-pull").ready_when
+    assert check(pull, ctx(ecs=Ecs(stopped), iam=Iam({"ecr:GetAuthorizationToken": "implicitDeny"})))[0]
+    assert not check(pull, ctx(ecs=Ecs(stopped)))[0]
+    table = catalog.get("orders-table-renamed").ready_when
+    renamed = Ecs(env={"ORDERS_TABLE": "infralens-orders-v2"})
+    logs = Logs(["ResourceNotFoundException", "pricing-cache"])
+    assert check(table, ctx(ecs=renamed, logs=logs, stats={500: 11}))[0]
+    assert not check(table, ctx(ecs=renamed, logs=Logs(["ResourceNotFoundException"]), stats={500: 11}))[0]
+    assert not check(table, ctx(logs=logs, stats={500: 11}))[0]  # 500s, but ORDERS_TABLE is the real table

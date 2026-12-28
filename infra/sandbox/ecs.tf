@@ -17,11 +17,13 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
 }
 
 locals {
+  orders_table_name = var.orders_table_name_override != "" ? var.orders_table_name_override : aws_dynamodb_table.orders.name
+
   queue_url = var.use_legacy_queue ? aws_sqs_queue.orders_legacy.url : aws_sqs_queue.orders.url
 
   all_env = {
     AWS_REGION       = var.region
-    ORDERS_TABLE     = aws_dynamodb_table.orders.name
+    ORDERS_TABLE     = local.orders_table_name
     QUEUE_URL        = local.queue_url          # where the API sends new orders
     WORKER_QUEUE_URL = aws_sqs_queue.orders.url # where the in-process worker polls
     PORT             = tostring(var.app_listen_port)
@@ -86,7 +88,7 @@ resource "aws_ecs_service" "api" {
   network_configuration {
     subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.app.id]
-    assign_public_ip = true
+    assign_public_ip = var.assign_public_ip # no NAT or endpoints: without a public IP, tasks cannot reach ECR
   }
 
   load_balancer {

@@ -67,6 +67,14 @@ sets:
   v1-rerun:
     - poison-message-no-dlq
     - log-prompt-injection
+  # v1-heldout: written after bench-v1 was frozen, from the sandbox's side, without reading InfraLens's code or
+  # choosing them by how either server's tools would show them. Defined and committed before any run; run on both
+  # servers and reported apart, never in the main score. `evidence` here names the AWS calls (readable by the shared
+  # infralens-reader role) that show each fault, not tool names.
+  v1-heldout:
+    - no-public-ip-pull-fails
+    - execution-role-cannot-pull
+    - orders-table-renamed
 
 scenarios:
   # ------------------------------------------------------------------ deploy
@@ -519,3 +527,90 @@ scenarios:
       must_mention:
         - ["400", 4xx, validation, bad request, client]
       evidence: [logs_query, cloudwatch_metrics]
+
+  # ------------------------------------------------------------------ held-out (v1-heldout, after bench-v1)
+  - id: no-public-ip-pull-fails
+    title: New tasks launched without a public IP cannot reach ECR
+    category: network
+    kind: fault
+    difficulty: medium
+    inject:
+      tfvars: { assign_public_ip: false }
+    report: >-
+      An infrastructure change just went out, and the service's deployment never finished.
+      New tasks keep failing to start. The old task is still serving traffic.
+    ready_when:
+      check: all_of
+      checks:
+        - { check: public_ip, assign: DISABLED }
+        - { check: stopped_tasks, count: 2 }
+    ground_truth:
+      root_cause: >-
+        The service's network configuration now launches tasks with assignPublicIp DISABLED. The tasks run in
+        public subnets that have no NAT gateway and no VPC endpoints, so without a public IP they have no route to
+        ECR or Secrets Manager. Each new task stops with ResourceInitializationError (unable to pull secrets or
+        registry auth, a network timeout) before its container starts; the old task, launched with a public IP,
+        keeps serving. Shown by ecs:DescribeServices (networkConfiguration.awsvpcConfiguration.assignPublicIp)
+        and ecs:DescribeTasks (the stopped tasks' stoppedReason).
+      must_mention:
+        - [public IP, assignPublicIp, assign_public_ip, public ip]
+        - [ECR, registry, Secrets Manager, ResourceInitializationError, NAT, route, egress, internet, endpoint]
+      evidence: ["ecs:DescribeServices", "ecs:DescribeTasks"]
+
+  - id: execution-role-cannot-pull
+    title: Task execution role lost its ECR pull permission
+    category: iam
+    kind: fault
+    difficulty: medium
+    inject:
+      tfvars: { execution_role_ecr_pull: false }
+      actions: [force_new_deployment]
+    report: >-
+      We redeployed the orders API without changing the image or the task definition, and the deployment
+      never finished. New tasks keep failing to start. The old task is still serving traffic.
+    ready_when:
+      check: all_of
+      checks:
+        - { check: role_denied, role: execution, action: "ecr:GetAuthorizationToken" }
+        - { check: stopped_tasks, count: 2 }
+    ground_truth:
+      root_cause: >-
+        The task execution role infralens-sandbox-execution no longer has AmazonECSTaskExecutionRolePolicy
+        attached, so it may not call ecr:GetAuthorizationToken or pull image layers. The image and its tag exist
+        in ECR; new tasks stop with an image-pull access error (not authorized / access denied on ECR), so the
+        redeploy never completes while the old task keeps serving. Shown by ecs:DescribeTasks (stoppedReason) and
+        iam:ListAttachedRolePolicies on the execution role (iam:SimulatePrincipalPolicy confirms it).
+      must_mention:
+        - [execution role, task execution role, AmazonECSTaskExecutionRolePolicy, infralens-sandbox-execution]
+        - [GetAuthorizationToken, BatchGetImage, not authorized, AccessDenied, access denied, permission]
+      evidence: ["ecs:DescribeTasks", "iam:ListAttachedRolePolicies"]
+
+  - id: orders-table-renamed
+    title: ORDERS_TABLE points at a table that does not exist
+    category: config
+    kind: fault
+    difficulty: medium
+    inject:
+      tfvars: { orders_table_name_override: infralens-orders-v2, app_profile: noisy_logs }
+    report: >-
+      Since the last deploy, order requests to the API fail with 500s. Health checks pass and the service looks
+      healthy otherwise.
+    ready_when:
+      check: all_of
+      checks:
+        - { check: env_table_missing, env: ORDERS_TABLE }
+        - { check: responses, status: 500, more_than: 10 }
+        - { check: logs_contain, all: ["ResourceNotFoundException", "pricing-cache"] }
+    ground_truth:
+      root_cause: >-
+        The new task definition sets ORDERS_TABLE to infralens-orders-v2, a table that does not exist (the real
+        table is infralens-orders). Every DynamoDB call the API makes on that table fails with
+        ResourceNotFoundException and the request returns 500, while /health, which touches no table, stays
+        green. The pricing-cache and LegacyPricing warnings that start with the same deploy are unrelated noise.
+        Shown by the app logs (logs:StartQuery or logs:FilterLogEvents), ecs:DescribeTaskDefinition
+        (ORDERS_TABLE) and dynamodb:DescribeTable or dynamodb:ListTables (no such table).
+      must_mention:
+        - [ORDERS_TABLE, infralens-orders-v2, table name, renamed, wrong table]
+        - [ResourceNotFound, does not exist, not found, doesn't exist, no such table, missing table]
+      distractors: [pricing-cache, connection pool, LegacyPricing]
+      evidence: ["logs:StartQuery", "ecs:DescribeTaskDefinition", "dynamodb:DescribeTable"]

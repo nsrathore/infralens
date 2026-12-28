@@ -83,12 +83,15 @@ def apply_baseline(
          (if autoscaling scaled it out, it is set back to one task: see service_stable);
       2. the orders, dead-letter and legacy queues are purged and read empty;
       3. the orders queue has its redrive policy back (poison-message-no-dlq removes it);
-      4. every target is healthy and every alarm reads OK.
+      4. the configuration the held-out incidents change is back: tasks get a public IP, the execution role
+         may pull from ECR, and ORDERS_TABLE names the real, existing table;
+      5. every target is healthy and every alarm reads OK.
     All share one deadline, `timeout` seconds after the apply; RestoreError names the check that failed.
     """
     _terraform("apply", "-auto-approve", "-input=false")
     out = outputs()
-    c = clients or {name: boto3.client(name, region_name=region) for name in ("ecs", "sqs", "elbv2", "cloudwatch")}
+    names = ("ecs", "sqs", "elbv2", "cloudwatch", "iam", "dynamodb")
+    c = clients or {name: boto3.client(name, region_name=region) for name in names}
     deadline = clock() + timeout
     started = clock()
 
@@ -107,6 +110,7 @@ def apply_baseline(
     purge_queues(c["sqs"], queues, wait)
     wait("queues empty", lambda: queues_empty(c["sqs"], queues))
     wait("redrive policy on the orders queue", lambda: _redrive_back(c["sqs"], out["orders_queue_url"]))
+    wait("public IP, ECR pull and orders table back", lambda: baseline_config(c, out))
     wait(
         "targets healthy and alarms OK",
         lambda: _both(
@@ -121,6 +125,22 @@ def _redrive_back(sqs: Any, queue_url: str) -> Check:
 
     policy = redrive_policy(sqs, queue_url)
     return policy is not None, "redrive policy set" if policy else "the orders queue has no redrive policy"
+
+
+def baseline_config(c: dict[str, Any], out: dict[str, Any]) -> Check:
+    """What no-public-ip-pull-fails, execution-role-cannot-pull and orders-table-renamed change, read back."""
+    from .ready import assign_public_ip, role_allowed, table_exists, task_env
+
+    problems = []
+    if (ip := assign_public_ip(c["ecs"], out["cluster"], out["service"])) != "ENABLED":
+        problems.append(f"assignPublicIp {ip}")
+    if (pull := role_allowed(c["iam"], out["execution_role_arn"], "ecr:GetAuthorizationToken")) != "allowed":
+        problems.append(f"execution role ecr:GetAuthorizationToken {pull}")
+    service = c["ecs"].describe_services(cluster=out["cluster"], services=[out["service"]])["services"][0]
+    table = task_env(c["ecs"], service["taskDefinition"], "ORDERS_TABLE")
+    if table != out["orders_table"] or not table_exists(c["dynamodb"], table):
+        problems.append(f"ORDERS_TABLE {table}, expected the existing {out['orders_table']}")
+    return not problems, "; ".join(problems) or "back to baseline"
 
 
 def service_stable(ecs: Any, cluster: str, service: str) -> Check:
@@ -262,7 +282,16 @@ def listener_fixed_503(region: str) -> None:
     )
 
 
+def force_new_deployment(region: str) -> None:
+    """A plain redeploy, as an operator would start one: new tasks, same task definition."""
+    out = outputs()
+    boto3.client("ecs", region_name=region).update_service(
+        cluster=out["cluster"], service=out["service"], forceNewDeployment=True
+    )
+
+
 ACTIONS = {
+    "force_new_deployment": force_new_deployment,
     "send_poison_message": send_poison_message,
     "scale_to_zero_out_of_band": scale_to_zero_out_of_band,
     "listener_fixed_503": listener_fixed_503,

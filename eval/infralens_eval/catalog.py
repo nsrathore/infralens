@@ -40,7 +40,7 @@ def app_profile_codes(names: str) -> str:
 
 
 DIFFICULTIES = {"easy", "medium", "hard"}
-KNOWN_ACTIONS = {"send_poison_message", "scale_to_zero_out_of_band", "listener_fixed_503"}
+KNOWN_ACTIONS = {"send_poison_message", "scale_to_zero_out_of_band", "listener_fixed_503", "force_new_deployment"}
 
 
 @dataclass(frozen=True)

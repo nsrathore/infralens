@@ -32,6 +32,16 @@ output "legacy_queue_url" {
   value = aws_sqs_queue.orders_legacy.url
 }
 
+output "orders_table" {
+  description = "The real orders table; restore checks that ORDERS_TABLE names it again."
+  value       = aws_dynamodb_table.orders.name
+}
+
+output "execution_role_arn" {
+  description = "Restore checks that this role may pull from ECR again."
+  value       = aws_iam_role.execution.arn
+}
+
 output "log_group" {
   value = aws_cloudwatch_log_group.api.name
 }

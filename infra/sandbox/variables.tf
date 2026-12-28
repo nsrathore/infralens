@@ -89,6 +89,12 @@ variable "api_key_secret_arn_override" {
   description = "If set, API_KEY is read from this secret ARN instead of the sandbox's own secret."
 }
 
+variable "orders_table_name_override" {
+  type        = string
+  default     = ""
+  description = "If set, ORDERS_TABLE names this table instead of the sandbox's own (incident orders-table-renamed). The task role is granted it too, so the call fails as not found, not access denied."
+}
+
 variable "use_legacy_queue" {
   type    = bool
   default = false
@@ -98,6 +104,12 @@ variable "use_legacy_queue" {
 variable "health_check_path" {
   type    = string
   default = "/health"
+}
+
+variable "assign_public_ip" {
+  type        = bool
+  default     = true
+  description = "Give tasks a public IP. The subnets have no NAT gateway or VPC endpoints, so tasks without one cannot reach ECR, Secrets Manager or CloudWatch Logs (incident no-public-ip-pull-fails)."
 }
 
 variable "alb_idle_timeout" {
@@ -114,6 +126,13 @@ variable "allowed_ingress_cidr" {
   type        = string
   default     = "0.0.0.0/0"
   description = "Who may reach the ALB on port 80. Narrow to your IP/32 when convenient."
+}
+
+# ---------- IAM (execution role) ----------
+variable "execution_role_ecr_pull" {
+  type        = bool
+  default     = true
+  description = "Attach AmazonECSTaskExecutionRolePolicy (ECR pull) to the execution role (incident execution-role-cannot-pull detaches it; logs stay allowed)."
 }
 
 # ---------- IAM (task role) ----------

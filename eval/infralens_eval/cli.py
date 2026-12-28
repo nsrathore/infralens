@@ -149,7 +149,10 @@ def cmd_run(args: argparse.Namespace) -> None:
     common["date"] = datetime.now(UTC).isoformat(timespec="seconds")
     common["seed"] = seed  # each night has its own order; a row's position says where its server went
     provenance = {s: {**common, "server": s, "server_command": commands[s]} for s in servers}
-    clients = {name: boto3.client(name, region_name=args.region) for name in ("ecs", "cloudwatch", "sqs", "logs")}
+    clients = {
+        name: boto3.client(name, region_name=args.region)
+        for name in ("ecs", "cloudwatch", "sqs", "logs", "iam", "dynamodb")
+    }
 
     @contextmanager
     def start_incident(scenario: Scenario):

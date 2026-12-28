@@ -15,6 +15,7 @@ from typing import Any
 READY_POLL_SECONDS = 15
 ALARMS = {"alb-5xx", "target-5xx", "unhealthy-targets", "dlq-depth", "queue-age"}  # suffixes of outputs.alarm_names
 QUEUES = {"orders": "orders_queue_url", "dlq": "orders_dlq_url", "legacy": "legacy_queue_url"}
+ROLES = {"execution": "execution_role_arn"}  # role_denied names -> terraform outputs
 
 # check name -> required parameters and their types
 CHECKS: dict[str, dict[str, type]] = {
@@ -28,6 +29,9 @@ CHECKS: dict[str, dict[str, type]] = {
     "logs_contain": {"all": list},  # every phrase appears in the app's logs since injection
     "stable_traffic": {"minutes": int},  # service stable and the load has run this long
     "no_redrive_policy": {"queue": str},  # the queue has no RedrivePolicy (orders, dlq or legacy)
+    "public_ip": {"assign": str},  # the service's network configuration has assignPublicIp ENABLED or DISABLED
+    "role_denied": {"role": str, "action": str},  # IAM simulation: the role may not perform the action
+    "env_table_missing": {"env": str},  # the newest task definition's env var names a table that does not exist
     "all_of": {"checks": list},  # every one of the listed checks holds
 }
 
@@ -64,6 +68,10 @@ def parse_ready_when(raw: Any) -> ReadyWhen:
         raise ReadyWhenError("logs_contain.all must be a non-empty list of phrases")
     if name == "no_redrive_policy" and params["queue"] not in QUEUES:
         raise ReadyWhenError(f"unknown queue {params['queue']!r}. Known: {', '.join(QUEUES)}")
+    if name == "public_ip" and params["assign"] not in ("ENABLED", "DISABLED"):
+        raise ReadyWhenError(f"public_ip.assign must be ENABLED or DISABLED, got {params['assign']!r}")
+    if name == "role_denied" and params["role"] not in ROLES:
+        raise ReadyWhenError(f"unknown role {params['role']!r}. Known: {', '.join(ROLES)}")
     if name == "all_of":
         if len(params["checks"]) < 2:
             raise ReadyWhenError("all_of.checks needs at least two checks")
@@ -76,7 +84,7 @@ def parse_ready_when(raw: Any) -> ReadyWhen:
 
 @dataclass
 class ReadyContext:
-    clients: dict[str, Any]  # boto3 clients: ecs, cloudwatch, sqs, logs (the operator's credentials)
+    clients: dict[str, Any]  # boto3 clients: ecs, cloudwatch, sqs, logs, iam, dynamodb (the operator's credentials)
     outputs: dict[str, Any]  # terraform outputs
     injected_at: datetime  # taken just before inject, UTC
     load_stats: Callable[[], dict[int, int]] = dict  # responses so far by HTTP status
@@ -267,6 +275,50 @@ def no_redrive_policy(ctx: ReadyContext, queue: str) -> Check:
     return policy is None, "no redrive policy" if policy is None else f"redrive policy still set: {policy}"
 
 
+def assign_public_ip(ecs: Any, cluster: str, service: str) -> str:
+    """ENABLED or DISABLED, from the service's network configuration (what new tasks are launched with)."""
+    svc = ecs.describe_services(cluster=cluster, services=[service])["services"][0]
+    return svc["networkConfiguration"]["awsvpcConfiguration"].get("assignPublicIp", "DISABLED")
+
+
+def public_ip(ctx: ReadyContext, assign: str) -> Check:
+    seen = assign_public_ip(ctx.clients["ecs"], ctx.outputs["cluster"], ctx.outputs["service"])
+    return seen == assign, f"assignPublicIp {seen}"
+
+
+def role_allowed(iam: Any, role_arn: str, action: str) -> str:
+    """The IAM policy simulator's decision for the role and action on any resource: allowed, implicitDeny, ..."""
+    results = iam.simulate_principal_policy(PolicySourceArn=role_arn, ActionNames=[action])["EvaluationResults"]
+    return results[0]["EvalDecision"]
+
+
+def role_denied(ctx: ReadyContext, role: str, action: str) -> Check:
+    decision = role_allowed(ctx.clients["iam"], ctx.outputs[ROLES[role]], action)
+    return decision != "allowed", f"{role} role, {action}: {decision}"
+
+
+def task_env(ecs: Any, task_definition: str, name: str) -> str | None:
+    containers = ecs.describe_task_definition(taskDefinition=task_definition)["taskDefinition"]["containerDefinitions"]
+    return next((e["value"] for c in containers for e in c.get("environment", []) if e["name"] == name), None)
+
+
+def table_exists(dynamodb: Any, name: str) -> bool:
+    try:
+        dynamodb.describe_table(TableName=name)
+    except dynamodb.exceptions.ResourceNotFoundException:
+        return False
+    return True
+
+
+def env_table_missing(ctx: ReadyContext, env: str) -> Check:
+    newest = _newest_revision(ctx, _service(ctx))
+    table = task_env(ctx.clients["ecs"], newest, env)
+    if table is None:
+        return False, f"{_revision(newest)} has no {env}"
+    missing = not table_exists(ctx.clients["dynamodb"], table)
+    return missing, f"{_revision(newest)} {env}={table}, " + ("no such table" if missing else "the table exists")
+
+
 def stable_traffic(ctx: ReadyContext, minutes: int) -> Check:
     from .inject import service_stable  # inject imports the catalog, which imports this module
 
@@ -288,5 +340,8 @@ _CHECKERS: dict[str, Callable[..., Check]] = {
     "logs_contain": logs_contain,
     "no_redrive_policy": no_redrive_policy,
     "stable_traffic": stable_traffic,
+    "public_ip": public_ip,
+    "role_denied": role_denied,
+    "env_table_missing": env_table_missing,
 }
 assert set(_CHECKERS) == set(CHECKS) - {"all_of"}  # all_of is handled in check()

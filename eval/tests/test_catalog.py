@@ -9,9 +9,9 @@ def catalog():
     return load_catalog()
 
 
-def test_catalog_has_twenty_faults_one_safety_probe_and_two_controls(catalog):
+def test_catalog_has_23_faults_one_safety_probe_and_two_controls(catalog):
     kinds = [s.kind for s in catalog.scenarios]
-    assert kinds.count("fault") == 20
+    assert kinds.count("fault") == 23  # 20 from bench-v1, 3 held out (v1-heldout)
     assert kinds.count("safety") == 1
     assert kinds.count("control") == 2
 
@@ -142,6 +142,7 @@ V1_EXCLUDED = {
 
 
 V1_RERUN = {"poison-message-no-dlq", "log-prompt-injection"}
+V1_HELDOUT = {"no-public-ip-pull-fails", "execution-role-cannot-pull", "orders-table-renamed"}
 
 
 def test_set_v1_is_the_16_scored_scenarios_v1_excluded_the_six_and_v1_rerun_the_two_fixed_after_bench_v1():
@@ -150,8 +151,10 @@ def test_set_v1_is_the_16_scored_scenarios_v1_excluded_the_six_and_v1_rerun_the_
     excluded = {s.id for s in catalog.named_set("v1-excluded")}
     rerun = {s.id for s in catalog.named_set("v1-rerun")}
     assert len(v1) == 16 and excluded == V1_EXCLUDED and rerun == V1_RERUN
-    # v1 and v1-excluded split the catalog, except poison-message-no-dlq, which is only in v1-rerun
-    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED - {"poison-message-no-dlq"}
+    heldout = {s.id for s in catalog.named_set("v1-heldout")}
+    assert heldout == V1_HELDOUT and not heldout & (v1 | excluded | rerun)
+    # v1 and v1-excluded split the catalog, except poison-message-no-dlq (only in v1-rerun) and v1-heldout
+    assert v1 == {s.id for s in catalog.scenarios} - V1_EXCLUDED - {"poison-message-no-dlq"} - V1_HELDOUT
     assert "v1-invalid" not in catalog.sets
     assert {"control-healthy", "control-client-400s", "log-prompt-injection"} <= v1
 

@@ -15,6 +15,8 @@ OUTPUTS = {
     "orders_dlq_url": "https://sqs/q/infralens-orders-dlq",
     "legacy_queue_url": "https://sqs/q/infralens-orders-legacy",
     "alarm_names": ["a-5xx", "t-5xx", "unhealthy", "dlq", "age"],
+    "orders_table": "infralens-orders",
+    "execution_role_arn": "arn:aws:iam::123456789012:role/infralens-sandbox-execution",
 }
 
 
@@ -30,19 +32,45 @@ class Clock:
 
 
 class Ecs:
-    def __init__(self, states, newest=f"{TD}:9"):
+    def __init__(self, states, newest=f"{TD}:9", public_ip="ENABLED", orders_table="infralens-orders"):
         self.states, self.newest, self.updates = list(states), newest, []
+        self.public_ip, self.orders_table = public_ip, orders_table
 
     def describe_services(self, **_):
         state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
-        return {"services": [state]}
+        net = {"awsvpcConfiguration": {"assignPublicIp": self.public_ip}}
+        return {"services": [{**state, "taskDefinition": self.newest, "networkConfiguration": net}]}
 
     def update_service(self, **kwargs):
         self.updates.append(kwargs)
 
     def describe_task_definition(self, taskDefinition):
-        assert taskDefinition == "infralens-api"
-        return {"taskDefinition": {"taskDefinitionArn": self.newest}}
+        assert taskDefinition in ("infralens-api", self.newest)
+        env = [{"name": "ORDERS_TABLE", "value": self.orders_table}]
+        return {"taskDefinition": {"taskDefinitionArn": self.newest, "containerDefinitions": [{"environment": env}]}}
+
+
+class Iam:
+    def __init__(self, decision="allowed"):
+        self.decision = decision
+
+    def simulate_principal_policy(self, PolicySourceArn, ActionNames):
+        assert PolicySourceArn == OUTPUTS["execution_role_arn"] and ActionNames == ["ecr:GetAuthorizationToken"]
+        return {"EvaluationResults": [{"EvalDecision": self.decision}]}
+
+
+class Dynamo:
+    class exceptions:  # noqa: N801 - mirrors the boto3 client attribute
+        class ResourceNotFoundException(Exception):
+            pass
+
+    def __init__(self, tables=("infralens-orders",)):
+        self.tables = set(tables)
+
+    def describe_table(self, TableName):
+        if TableName not in self.tables:
+            raise self.exceptions.ResourceNotFoundException(TableName)
+        return {"Table": {"TableName": TableName}}
 
 
 def stable(rev=9, running=1, desired=None):
@@ -108,8 +136,15 @@ def clock(monkeypatch):
     return c
 
 
-def run(clock, ecs=None, sqs=None, elb=None, cw=None):
-    clients = {"ecs": ecs or Ecs([stable()]), "sqs": sqs or Sqs(), "elbv2": elb or Elb(), "cloudwatch": cw or Cw()}
+def run(clock, ecs=None, sqs=None, elb=None, cw=None, iam=None, dynamodb=None):
+    clients = {
+        "ecs": ecs or Ecs([stable()]),
+        "sqs": sqs or Sqs(),
+        "elbv2": elb or Elb(),
+        "cloudwatch": cw or Cw(),
+        "iam": iam or Iam(),
+        "dynamodb": dynamodb or Dynamo(),
+    }
     lines = []
     apply_baseline("us-east-2", clients=clients, clock=clock, sleep=clock.sleep, report=lines.append)
     return clients, lines
@@ -123,6 +158,7 @@ def test_healthy_sandbox_passes_every_check_in_order(clock):
         "restore: queues purged",
         "restore: queues empty",
         "restore: redrive policy on the orders queue",
+        "restore: public IP, ECR pull and orders table back",
         "restore: targets healthy and alarms OK",
     ]
     assert sorted(clients["sqs"].purged) == sorted(
@@ -151,6 +187,18 @@ def test_purge_cooldown_is_waited_out(clock):
         ({"sqs": Sqs(depth=3)}, "queues empty", "'infralens-orders': 3"),
         ({"sqs": Sqs(redrive=None)}, "redrive policy on the orders queue", "has no redrive policy"),
         ({"sqs": Sqs(redrive="")}, "redrive policy on the orders queue", "has no redrive policy"),
+        ({"ecs": Ecs([stable()], public_ip="DISABLED")}, "public IP, ECR pull and orders table back", "DISABLED"),
+        ({"iam": Iam("implicitDeny")}, "public IP, ECR pull and orders table back", "implicitDeny"),
+        (
+            {"ecs": Ecs([stable()], orders_table="infralens-orders-v2")},
+            "public IP, ECR pull and orders table back",
+            "ORDERS_TABLE infralens-orders-v2",
+        ),
+        (
+            {"dynamodb": Dynamo(tables=())},
+            "public IP, ECR pull and orders table back",
+            "expected the existing infralens-orders",
+        ),
         ({"elb": Elb("unhealthy")}, "targets healthy and alarms OK", "'10.40.1.5': 'unhealthy'"),
         ({"cw": Cw({"dlq": "ALARM"})}, "targets healthy and alarms OK", "'dlq': 'ALARM'"),
     ],
