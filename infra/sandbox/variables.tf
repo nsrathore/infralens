@@ -131,7 +131,7 @@ variable "task_role_sqs_send" {
 variable "dynamodb_max_write_request_units" {
   type        = number
   default     = null
-  description = "On-demand write throughput cap (WRU/s). null = uncapped."
+  description = "On-demand write throughput cap (WRU/s). null = the healthy default, 10000."
 }
 
 variable "create_customer_gsi" {
