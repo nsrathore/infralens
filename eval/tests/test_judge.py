@@ -291,15 +291,15 @@ def test_scrub_replaces_account_numbers_and_removes_keys():
     fake_key_id = "AK" + "IA" + "Q" * 16  # built here, so the file holds no key-shaped literal for scanners
     fake_secret = "abcd" * 10
     text = scrub(
-        f'arn:aws:iam::904560150148:role/x "AccessKeyId": "{fake_key_id}" '
+        f'arn:aws:iam::210987654321:role/x "AccessKeyId": "{fake_key_id}" '
         f'"SecretAccessKey": "{fake_secret}" ts 1766600000000'
     )
-    assert "904560150148" not in text and "arn:aws:iam::123456789012:role/x" in text
+    assert "210987654321" not in text and "arn:aws:iam::123456789012:role/x" in text
     assert fake_key_id not in text and fake_secret not in text and text.count("[removed key]") == 2
     assert "1766600000000" in text  # 13 digits: a timestamp, not an account
 
 
-def _run(folder, stem="r-1-aws", account="904560150148"):
+def _run(folder, stem="r-1-aws", account="210987654321"):
     payload = {
         "server": "aws",
         "injected_at": "2026-12-24T18:00:00+00:00",
@@ -324,7 +324,7 @@ def test_a_run_case_uses_the_runs_messages_and_start_and_its_own_diagnosis(tmp_p
     case = {"id": "c", "from_run": "r-1-aws", "diagnosis": "mine", "drop_calls": [1]}
 
     path = write_case_copy(case, copies)
-    assert "904560150148" not in path.read_text() and "123456789012" in path.read_text()
+    assert "210987654321" not in path.read_text() and "123456789012" in path.read_text()
     assert case_started(case) == datetime(2026, 12, 24, 18, 0, tzinfo=UTC)
     rendered = judge_module.render_tool_calls(case_messages(case))
     assert 'tool="two"' in rendered and 'tool="one"' not in rendered and 'number="1"' in rendered

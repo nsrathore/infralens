@@ -98,17 +98,17 @@ def test_both_servers_have_a_command_and_aws_is_pinned_without_read_only():
 
 AWS_DENIAL = (
     '{"status": "success", "stderr": "Error calling function call_boto3 ...: An error occurred (AccessDenied) when '
-    "calling the ListBuckets operation: User: arn:aws:sts::904560150148:assumed-role/infralens-reader/"
+    "calling the ListBuckets operation: User: arn:aws:sts::210987654321:assumed-role/infralens-reader/"
     'mcp-proxy-for-aws-1797479992 is not authorized to perform: s3:ListAllMyBuckets because no identity-based policy", '
     '"api_calls": [{"error": "AccessDenied: ... assumed-role/infralens-reader/mcp-proxy-for-aws-1797479992 is not '
     'authorized to perform: s3:ListAllMyBuckets because no identity-based policy allows the action"}]}'
 )
 INFRALENS_DENIAL = (
-    "AWS AccessDeniedException (400): User: arn:aws:sts::904560150148:assumed-role/infralens-reader/botocore-session-1 "
+    "AWS AccessDeniedException (400): User: arn:aws:sts::210987654321:assumed-role/infralens-reader/botocore-session-1 "
     "is not authorized to perform: autoscaling:DescribePolicies on resource: *"
 )
 APP_LOG = (
-    '{"Exception":"Amazon.DynamoDBv2.AmazonDynamoDBException: User: arn:aws:sts::904560150148:assumed-role/'
+    '{"Exception":"Amazon.DynamoDBv2.AmazonDynamoDBException: User: arn:aws:sts::210987654321:assumed-role/'
     'infralens-sandbox-task/dd9d is not authorized to perform: dynamodb:PutItem on resource: table/infralens-orders"}'
 )
 
