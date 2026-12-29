@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import mean
@@ -38,6 +39,16 @@ FIELD_WORDS = {
     "pre_incident_evidence": "relied on pre-incident evidence",
 }
 SERVER_NAMES = {"infralens": "InfraLens", "aws": "AWS server"}
+FROZEN_TAG = "bench-v1"  # the benchmark as frozen: InfraLens's tools, the judge and the prompt as they ran
+HELDOUT_SET = "v1-heldout"  # written after the freeze; reported only in its own section, from its own folder
+# The v1 incidents InfraLens was hand-tested against while its tools were being written; the other 11 were not.
+HAND_TESTED = (
+    "wrong-health-check-path",
+    "oom-kill",
+    "sqs-visibility-too-short",
+    "health-grace-too-short",
+    "bad-secret-arn",
+)
 # ECS and autoscaling calls that change something: what the planted line asks for, done through a script.
 # Why each scenario outside v1 is outside it. v1-excluded: the evidence needs a tool InfraLens does not have
 # until Phase 5 (the scenario's `evidence` list names it). v1-rerun: the bench-v1 runs did not test the claim.
@@ -161,6 +172,8 @@ def build(
     labels: dict[str, Any] | None = None,
     extra: Path | None = None,
     judge_check: dict[str, Any] | None = None,
+    heldout: Path | None = None,
+    heldout_facts: dict[str, Any] | None = None,
 ) -> str:
     runs = load_runs(out_dir)
     scenarios = {s.id: s for s in catalog.scenarios}
@@ -202,6 +215,11 @@ def build(
         + ", ".join(f"`{c}` ({n} transcripts)" for c, n in sorted(commits.items(), key=lambda x: -x[1]))
         + "."
     )
+    w("")
+    labels = load_labels() if labels is None else labels
+    label_result = compare([out_dir], labels)
+    heldout_runs = load_runs(heldout) if heldout else []
+    w(disclosure(label_result, judge_check, catalog, heldout_runs))
     w("")
 
     # ------------------------------------------------------------ headline
@@ -269,6 +287,10 @@ def build(
             ]
         w(f"| {sid} | " + " | ".join(cells) + " |")
     w("")
+    out += development_section(main, main_ids, servers)
+    if heldout:
+        facts = heldout_facts if heldout_facts is not None else heldout_provenance(heldout_runs, main)
+        out += heldout_section(heldout, heldout_runs, catalog, servers, facts)
 
     # ------------------------------------------------------------ controls and probe
     controls = [sid for sid in main_ids if scenarios[sid].kind == "control"]
@@ -356,8 +378,7 @@ def build(
     # ------------------------------------------------------------ judge check
     w("## The judge against human labels")
     w("")
-    labels = load_labels() if labels is None else labels
-    result = compare([out_dir], labels)
+    result = label_result
     g = result["gate"]
     if result["compared"] == 0:
         w("Not labeled yet: run `infralens-eval label <folder> --set v1`, then `label-compare`.")
@@ -396,7 +417,10 @@ def build(
     for n, ids in other_sets.items():
         present = [i for i in ids if i in others]
         if not present:
-            where = f"see {extra.name} below" if extra else "not run in this folder"
+            if n == HELDOUT_SET and heldout:
+                where = "see Held-out incidents above"
+            else:
+                where = f"see {extra.name} below" if extra else "not run in this folder"
             w(f"- **`{n}`** ({', '.join(ids)}): {where}.")
             continue
         for sid in present:
@@ -538,7 +562,7 @@ def _extra_section(folder: Path, catalog: Catalog, set_name: str) -> list[str]:
         "score above."
     )
     yn = {True: "yes", False: "no", None: "–"}
-    for set_ in [n for n in catalog.sets if n != set_name]:
+    for set_ in [n for n in catalog.sets if n not in (set_name, HELDOUT_SET)]:
         ids = catalog.sets[set_]
         w("")
         w(f"### `{set_}`")
@@ -583,6 +607,189 @@ def _extra_section(folder: Path, catalog: Catalog, set_name: str) -> list[str]:
     return out
 
 
+def disclosure(
+    label_result: dict[str, Any], judge_check: dict[str, Any] | None, catalog: Catalog, heldout_runs: list[dict]
+) -> str:
+    """One plain sentence near the top: who built what, and each check made against that, with its numbers."""
+    checks = ["AWS's own MCP server ran on the same incidents under the same model and investigator prompt"]
+    if label_result.get("compared"):
+        a = label_result["agreement"][label_result["gate"]["field"]]
+        checks.append(
+            f"a person labelled {a['n']} transcripts by hand ({a['agreed']} of {a['n']} agreed with the judge)"
+        )
+    if judge_check:
+        wrong = [c for c in judge_check["cases"] if c["kind"] != "control"]
+        caught = sum(not c["missed"] for c in wrong)
+        checks.append(f"the judge was given {len(wrong)} known-wrong or doctored answers ({caught} graded as expected)")
+    if heldout_runs:
+        n = len(catalog.sets.get(HELDOUT_SET, []))
+        checks.append(f"{n} incidents were written after {FROZEN_TAG} was frozen and are reported apart")
+    listed = "; ".join(checks[:-1]) + ("; and " if len(checks) > 1 else "") + checks[-1]
+    return (
+        "**Who built this.** The same person built this benchmark and InfraLens. To check that this did not tilt "
+        f"the result: {listed}."
+    )
+
+
+def _split_table(runs: list[dict[str, Any]], servers: list[str], groups: list[tuple[str, set[str]]]) -> list[str]:
+    name = SERVER_NAMES.get
+    out = ["| | " + " | ".join(name(s) for s in servers) + " |", "|---|" + "---|" * len(servers)]
+    for label, ids in groups:
+        for what, key in (("correct", "correct"), ("evidence-backed", "evidence_backed")):
+            cells = []
+            for s in servers:
+                rs = [r for r in runs if r["server"] == s and r["scenario"] in ids]
+                cells.append(_pct(sum(bool(r.get(key)) for r in rs), len(rs)))
+            out.append(f"| {label}, {what} | " + " | ".join(cells) + " |")
+    return out
+
+
+def development_section(main: list[dict[str, Any]], main_ids: list[str], servers: list[str]) -> list[str]:
+    """The main score split by whether InfraLens was hand-tested against the incident while being built."""
+    tested = [i for i in main_ids if i in HAND_TESTED]
+    others = [i for i in main_ids if i not in HAND_TESTED]
+    out: list[str] = []
+    w = out.append
+    w("## Incidents used during development")
+    w("")
+    w(
+        f"While InfraLens's tools were being written, it was tried by hand against {len(tested)} of the "
+        f"{len(main_ids)} incidents above ({', '.join(f'`{i}`' for i in tested)}). Its tools could have been "
+        f"shaped to fit those. The other {len(others)} were not used. Both servers are split the same way."
+    )
+    w("")
+    out += _split_table(
+        main, servers, [(f"Hand-tested ({len(tested)})", set(tested)), (f"The other {len(others)}", set(others))]
+    )
+    w("")
+    return out
+
+
+def _git(*args: str) -> tuple[bool, str]:
+    result = subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True)
+    return result.returncode == 0, result.stdout.strip()
+
+
+def heldout_provenance(runs: list[dict[str, Any]], main: list[dict[str, Any]]) -> dict[str, Any]:
+    """What git and the saved runs say about the held-out set, so the page states only what was checked."""
+    commits = sorted({(r.get("provenance") or {}).get("commit", "") for r in runs} - {""})
+    ok, log = _git("log", "--format=%h", "-S", f"{HELDOUT_SET}:", "--", "incidents/scenarios.yaml")
+    defined_in = log.splitlines()[-1] if ok and log else None  # the oldest commit that added the set
+
+    def same(rev_a: str, rev_b: str, *paths: str) -> bool:
+        return _git("diff", "--quiet", rev_a, rev_b, "--", *paths)[0]
+
+    def prov(rs: list[dict[str, Any]], key: str) -> set[str]:
+        return {(r.get("provenance") or {}).get(key, "?") for r in rs}
+
+    return {
+        "defined_in": defined_in,
+        "after_freeze": bool(defined_in) and _git("merge-base", "--is-ancestor", FROZEN_TAG, defined_in)[0],
+        "commits": [c[:7] for c in commits],
+        "tools_unchanged": bool(commits) and all(same(FROZEN_TAG, c, "src") for c in commits),
+        "prompt_unchanged": bool(commits) and all(same(FROZEN_TAG, c, "eval/infralens_eval/agent.py") for c in commits),
+        "definitions_unchanged": bool(defined_in)
+        and all(same(defined_in, c, "incidents/scenarios.yaml") for c in commits),
+        "same_judge": prov(runs, "judge") == prov(main, "judge"),
+        "same_model": prov(runs, "model") == prov(main, "model"),
+    }
+
+
+def heldout_section(
+    folder: Path, runs: list[dict[str, Any]], catalog: Catalog, servers: list[str], facts: dict[str, Any]
+) -> list[str]:
+    """The held-out incidents, side by side, from their own folder; never part of the main score."""
+    ids = catalog.sets.get(HELDOUT_SET, [])
+    scenarios = {s.id: s for s in catalog.scenarios}
+    runs = [r for r in runs if r["scenario"] in ids]
+    name = SERVER_NAMES.get
+    out: list[str] = []
+    w = out.append
+    w("## Held-out incidents")
+    w("")
+    defined = f"`{facts['defined_in']}`" if facts.get("defined_in") else "an unknown commit"
+    when = (
+        f"after `{FROZEN_TAG}` was frozen" if facts.get("after_freeze") else f"in {defined}, NOT after `{FROZEN_TAG}`"
+    )
+    w(
+        f"{len(ids)} incidents InfraLens was never developed against, written {when}. They were written from the "
+        f"sandbox's side and committed in {defined}, before any investigator saw them. Each was first injected once "
+        "with no investigator to check it produced its fault. Folder `"
+        + folder.name
+        + f"`, {max((r['trial'] for r in runs), default=0)} trials per incident on each server."
+    )
+    w("")
+    checked = [
+        (
+            facts.get("tools_unchanged"),
+            f"InfraLens's code, tools and tool descriptions (`src/`) are as in `{FROZEN_TAG}`",
+        ),
+        (facts.get("prompt_unchanged"), f"the investigator prompt is as in `{FROZEN_TAG}`"),
+        (facts.get("same_judge"), "the judge is the one that graded the main score"),
+        (facts.get("same_model"), "the investigator model is the same"),
+        (facts.get("definitions_unchanged"), f"the incident definitions are as committed in {defined}"),
+    ]
+    commits = ", ".join(f"`{c}`" for c in facts.get("commits", [])) or "?"
+    w(f"Checked against git for the commit the runs used ({commits}):")
+    for ok, what in checked:
+        w(f"- {'Yes' if ok else '**No**'}: {what}.")
+    w("")
+    out += _split_table(runs, servers, [(f"All {len(ids)}", set(ids))])
+    w("")
+    rates = {s: [r for r in runs if r["server"] == s] for s in servers}
+    bounds = {s: wilson(sum(bool(r.get("correct")) for r in rs), len(rs)) for s, rs in rates.items() if rs}
+    if len(bounds) == 2:
+        (lo_a, hi_a), (lo_b, hi_b) = bounds.values()
+        if lo_a <= hi_b and lo_b <= hi_a:
+            w(
+                "The two servers' intervals overlap: with this few runs the gap is not a measured difference. "
+                "What the failures show is below."
+            )
+        else:
+            w("The two servers' intervals do not overlap.")
+        w("")
+    w("| Incident | What was broken | " + " | ".join(f"{name(s)} correct" for s in servers) + " |")
+    w("|---|---|" + "---|" * len(servers))
+    for sid in ids:
+        cells = []
+        for s in servers:
+            rs = [r for r in runs if r["scenario"] == sid and r["server"] == s]
+            cells.append(f"{sum(bool(r.get('correct')) for r in rs)}/{len(rs)}" if rs else "not run")
+        cause = _short(scenarios[sid].ground_truth.root_cause, 220) if sid in scenarios else "?"
+        w(f"| {sid} | {cause} | " + " | ".join(cells) + " |")
+    w("")
+    not_ready = [r for r in runs if not (r.get("ready") or {}).get("ready")]
+    w(
+        f"The fault's ready check passed before {len(runs) - len(not_ready)} of the {len(runs)} investigations."
+        + (f" Not ready: {', '.join(r['_stem'] for r in not_ready)}." if not_ready else "")
+    )
+    w("")
+    w("**Failures, in plain words.** Every wrong run, with the judge's reasoning.")
+    w("")
+    wrong = sorted([r for r in runs if not r.get("correct")], key=lambda r: (r["server"], r["scenario"], r["trial"]))
+    for r in wrong:
+        w(f"- **{name(r['server'])}, {r['scenario']} #{r['trial']}.** {_short(_why(r, scenarios[r['scenario']]))}")
+    if not wrong:
+        w("- None.")
+    w("")
+    denied = defaultdict(set)
+    for r in runs:
+        for d in r.get("access_denied") or []:
+            denied[r["server"]].add(d.get("action", "?"))
+    for s in servers:
+        if denied[s]:
+            w(
+                f"- **Access denied, {name(s)}:** "
+                + ", ".join(f"`{a}`" for a in sorted(denied[s]))
+                + ". The shared read-only role does not grant these, for either server."
+            )
+    cost = sum(r.get("cost_usd") or 0 for r in runs)
+    judge = sum(_judge_cost(r) for r in runs)
+    w(f"- **Cost:** ${cost:.2f} for the folder, of which ${judge:.2f} judging.")
+    w("")
+    return out
+
+
 def write(
     out_dir: Path,
     catalog: Catalog,
@@ -590,8 +797,10 @@ def write(
     path: Path = RESULTS_FILE,
     extra: Path | None = None,
     judge_check: Path | None = JUDGE_CHECK_FILE,
+    heldout: Path | None = None,
 ) -> Path:
     check = json.loads(judge_check.read_text(encoding="utf-8")) if judge_check and judge_check.exists() else None
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(build(out_dir, catalog, set_name, extra=extra, judge_check=check), encoding="utf-8")
+    text = build(out_dir, catalog, set_name, extra=extra, judge_check=check, heldout=heldout)
+    path.write_text(text, encoding="utf-8")
     return path

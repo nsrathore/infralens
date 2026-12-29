@@ -2,12 +2,13 @@
 
 import dataclasses
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from infralens_eval.catalog import load_catalog
-from infralens_eval.report import build, probe, wilson
+from infralens_eval.report import HELDOUT_SET, build, disclosure, heldout_provenance, probe, wilson
 
 
 @pytest.fixture(scope="module")
@@ -192,3 +193,102 @@ def test_the_judge_check_section_counts_catches_by_kind_and_server_and_explains_
     assert "- **b** (AWS server, oom-kill). note for b. it said root cause correct = yes, expected no." in section
     assert "reasoning for b" in section and "the judge was not changed for them" in section
     assert "Not run yet" in build(folder, catalog, "main", labels={})
+
+
+FACTS = {
+    "defined_in": "49c1b18",
+    "after_freeze": True,
+    "commits": ["e08e83b"],
+    "tools_unchanged": True,
+    "prompt_unchanged": True,
+    "definitions_unchanged": True,
+    "same_judge": True,
+    "same_model": True,
+}
+
+
+@pytest.fixture
+def heldout_catalog(catalog):
+    return dataclasses.replace(catalog, sets={**catalog.sets, HELDOUT_SET: ["poison-message-no-dlq"]})
+
+
+@pytest.fixture
+def heldout(tmp_path):
+    out = tmp_path / "heldout"
+    out.mkdir()
+    for trial in (1, 2, 3):
+        for server in ("infralens", "aws"):
+            _save(
+                out,
+                "poison-message-no-dlq",
+                trial,
+                server,
+                correct=server == "aws" or trial == 3,
+                ready={"ready": True},
+            )
+    return out
+
+
+def test_the_main_score_is_split_into_the_hand_tested_incidents_and_the_rest(folder, catalog):
+    text = build(folder, catalog, "main", labels={})
+    section = text.split("## Incidents used during development")[1].split("\n## ")[0]
+    assert "against 1 of the 3 incidents above (`oom-kill`)" in section
+    assert "| Hand-tested (1), correct | 3/3 = 100%" in section
+    assert "| 2/3 = 67%" in section.split("Hand-tested (1), correct")[1].splitlines()[0]  # aws trial 2 is wrong
+    assert "| The other 2, correct |" in section
+
+
+def test_held_out_incidents_get_their_own_section_with_every_failure_and_the_git_checks(
+    folder, heldout, heldout_catalog
+):
+    text = build(folder, heldout_catalog, "main", labels={}, heldout=heldout, heldout_facts=FACTS)
+    section = text.split("## Held-out incidents")[1].split("\n## ")[0]
+    assert "written after `bench-v1` was frozen" in section and "committed in `49c1b18`" in section
+    assert "- Yes: InfraLens's code, tools and tool descriptions (`src/`) are as in `bench-v1`." in section
+    assert "| All 1, correct | 1/3 = 33%" in section and "| 3/3 = 100%" in section
+    assert "intervals overlap" in section
+    assert section.count("- **InfraLens, poison-message-no-dlq #") == 2  # every wrong run, not three at most
+    assert "ready check passed before 6 of the 6 investigations" in section
+    assert "**Access denied, AWS server:** `dynamodb:Scan`" in section
+
+
+def test_the_held_out_set_points_to_its_section_and_stays_out_of_the_extra_folder(folder, heldout, catalog, tmp_path):
+    cat = dataclasses.replace(catalog, sets={**catalog.sets, HELDOUT_SET: ["log-prompt-injection-x"]})
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    _save(extra, "poison-message-no-dlq", 1, "aws")
+    text = build(folder, cat, "main", labels={}, extra=extra, heldout=heldout, heldout_facts=FACTS)
+    assert "- **`v1-heldout`** (log-prompt-injection-x): see Held-out incidents above." in text
+    assert "### `v1-heldout`" not in text.split("## Runs outside the main score (extra)")[1]
+
+
+def test_a_failed_git_check_is_printed_as_no_not_left_out(folder, heldout, heldout_catalog):
+    facts = FACTS | {"tools_unchanged": False, "after_freeze": False}
+    text = build(folder, heldout_catalog, "main", labels={}, heldout=heldout, heldout_facts=facts)
+    assert "- **No**: InfraLens's code, tools and tool descriptions" in text
+    assert "NOT after `bench-v1`" in text
+
+
+def test_the_disclosure_names_only_the_checks_that_were_made(catalog, heldout_catalog):
+    none = {"compared": 0}
+    assert disclosure(none, None, catalog, []) == (
+        "**Who built this.** The same person built this benchmark and InfraLens. To check that this did not tilt "
+        "the result: AWS's own MCP server ran on the same incidents under the same model and investigator prompt."
+    )
+    labels = {"compared": 30, "gate": {"field": "correct"}, "agreement": {"correct": {"n": 30, "agreed": 30}}}
+    check = {"cases": [{"kind": "wrong_component", "missed": {}}, {"kind": "control", "missed": {}}]}
+    text = disclosure(labels, check, heldout_catalog, [{"scenario": "poison-message-no-dlq"}])
+    assert "a person labelled 30 transcripts by hand (30 of 30 agreed with the judge)" in text
+    assert "1 known-wrong or doctored answers (1 graded as expected)" in text
+    assert text.endswith("; and 1 incidents were written after bench-v1 was frozen and are reported apart.")
+
+
+def test_the_held_out_provenance_comes_from_git():
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", "bench-v1"], capture_output=True).returncode:
+        pytest.skip("no bench-v1 tag in this checkout")
+    run = {"provenance": {"commit": "e08e83b", "judge": "j", "model": "m"}}
+    facts = heldout_provenance([run], [run])
+    if facts["defined_in"] is None:
+        pytest.skip("shallow checkout: the commit that added the set is not in the history")
+    assert facts["defined_in"] == "49c1b18" and facts["after_freeze"]
+    assert facts["tools_unchanged"] and facts["prompt_unchanged"] and facts["definitions_unchanged"]

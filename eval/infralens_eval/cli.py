@@ -442,6 +442,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         Path(args.out) if args.out else RESULTS_FILE,
         extra=extra,
         judge_check=Path(args.judge_check) if args.judge_check else JUDGE_CHECK_FILE,
+        heldout=_resume_dir(args.heldout, None) if args.heldout else None,
     )
     print(f"Written to {path}")
 
@@ -503,6 +504,7 @@ def main() -> None:
     p_report.add_argument("--set", default="v1", help="scenario set for the main score (default v1)")
     p_report.add_argument("--out", help="where to write (default docs/RESULTS.md)")
     p_report.add_argument("--extra", help="a second results folder, reported apart and never in the score")
+    p_report.add_argument("--heldout", help="the v1-heldout results folder, reported in its own section")
     p_report.add_argument("--judge-check", help="a saved `judge-check --json` result (default eval/judge-check.json)")
     p_report.set_defaults(func=cmd_report)
 
