@@ -340,6 +340,25 @@ def test_a_new_folder_is_estimated_from_the_judge_calls_in_other_results_folders
     assert plan["estimate_usd"] == pytest.approx(0.05 * len([f for f in plan["files"] if f["judge"]]))
 
 
+def test_an_old_sibling_file_without_a_server_field_counts_toward_any_server(catalog, runs, tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"  # old: an early pilot, saved before results named a server
+    old.mkdir()
+    new.mkdir()
+    _run(World(), runs[:1], old)
+    for path in old.glob("*-1-*.json"):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload.pop("server")
+        payload["judge"] = (payload["judge"] or {}) | {"cost_usd": 0.07, "batch": False}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    _run(World(), runs[:1], new, grade=False)
+
+    scenarios = {s.id: s for s in catalog.scenarios}
+    todo = regrade_todo(new, scenarios, everything=False, prompt_version="judge-v1", prompt_hash="h")
+    plan = regrade_plan(new, scenarios, todo, batch=False)  # used to raise KeyError: 'server'
+    judged = [f for f in plan["files"] if f["judge"]]
+    assert judged and all(f["estimate_usd"] == 0.07 for f in judged)
+
+
 def test_summary_scores_each_server_and_reports_cost_per_investigation(runs, tmp_path):
     rows = _run(World(), runs, tmp_path)
     summary = summarize(

@@ -356,7 +356,8 @@ def regrade_plan(out_dir: Path, scenarios: dict[str, Scenario], todo: list[Path]
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 judge = payload.get("judge") or {}
                 if judge.get("cost_usd") and bool(judge.get("batch")) == batch:
-                    found.setdefault(payload["server"], []).append(judge["cost_usd"])
+                    # early pilot files predate the server field: count them toward "any server" only
+                    found.setdefault(payload.get("server", ""), []).append(judge["cost_usd"])
         return found
 
     measured, source = judge_costs([out_dir]), "this folder"
