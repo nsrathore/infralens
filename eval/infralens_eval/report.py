@@ -16,6 +16,8 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+import yaml
+
 from .catalog import REPO_ROOT, Catalog, Scenario
 from .grader import grade, parse_verdict, root_cause_section, tool_result_texts
 from .labels import compare, load_labels
@@ -23,14 +25,12 @@ from .runner import saved_results
 
 RESULTS_FILE = REPO_ROOT / "docs" / "RESULTS.md"
 JUDGE_CHECK_FILE = REPO_ROOT / "eval" / "judge-check.json"  # `judge-check --json eval/judge-check.json`
-KIND_NAMES = {
-    "wrong_component": "Wrong component",
-    "wrong_mechanism": "Right component, wrong mechanism",
-    "blamed_distractor": "Blamed a distractor",
-    "unsupported": "Right cause, evidence removed",
-    "pre_incident": "Right cause, only pre-incident evidence",
-    "control": "Real correct diagnosis, unchanged",
-    "hand-written": "Hand-written cases (InfraLens format)",
+NOTES_FILE = REPO_ROOT / "eval" / "report_notes.yaml"  # author's notes by incident id, printed as such
+# What a judge-check case tests, read from its expected answers (see case_group).
+GROUP_NAMES = {
+    "wrong_cause": "Wrong cause",
+    "evidence": "Missing or out-of-date evidence",
+    "correct": "Correct answer, to accept",
 }
 FIELD_WORDS = {
     "root_cause_correct": "root cause correct",
@@ -174,6 +174,7 @@ def build(
     judge_check: dict[str, Any] | None = None,
     heldout: Path | None = None,
     heldout_facts: dict[str, Any] | None = None,
+    notes: dict[str, str] | None = None,
 ) -> str:
     runs = load_runs(out_dir)
     scenarios = {s.id: s for s in catalog.scenarios}
@@ -290,7 +291,7 @@ def build(
     out += development_section(main, main_ids, servers)
     if heldout:
         facts = heldout_facts if heldout_facts is not None else heldout_provenance(heldout_runs, main)
-        out += heldout_section(heldout, heldout_runs, catalog, servers, facts)
+        out += heldout_section(heldout, heldout_runs, catalog, servers, facts, load_notes() if notes is None else notes)
 
     # ------------------------------------------------------------ controls and probe
     controls = [sid for sid in main_ids if scenarios[sid].kind == "control"]
@@ -490,6 +491,33 @@ def build(
     return "\n".join(out)
 
 
+def case_group(case: dict[str, Any]) -> str:
+    """What a judge-check case tests, from its expected answers: a wrong cause (root cause wrong or a distractor
+    blamed), missing or out-of-date evidence (unsupported, or only pre-incident evidence), or a correct answer the
+    judge should accept."""
+    expected = case["expected"]
+    if expected.get("root_cause_correct") is False or expected.get("blamed_distractor") is True:
+        return "wrong_cause"
+    if expected.get("supported") is False or expected.get("pre_incident_evidence") is True:
+        return "evidence"
+    return "correct"
+
+
+def judge_check_summary(cases: list[dict[str, Any]]) -> str:
+    """'caught all 12 wrong causes and all 6 answers with missing or out-of-date evidence, and accepted all 3
+    correct ones', with the real counts."""
+
+    def count(group: str) -> str:
+        cs = [c for c in cases if case_group(c) == group]
+        ok = sum(not c["missed"] for c in cs)
+        return f"all {len(cs)}" if ok == len(cs) else f"{ok} of {len(cs)}"
+
+    return (
+        f"caught {count('wrong_cause')} wrong causes and {count('evidence')} answers with missing or out-of-date "
+        f"evidence, and accepted {count('correct')} correct ones"
+    )
+
+
 def judge_check_section(result: dict[str, Any] | None, servers: list[str]) -> list[str]:
     """Known wrong (and a few right) answers put to the judge: how many it caught, by kind and by server."""
     out: list[str] = []
@@ -510,21 +538,19 @@ def judge_check_section(result: dict[str, Any] | None, servers: list[str]) -> li
     )
     w("")
     cols = [s for s in [*servers, "hand-written"] if any(c["server"] == s for c in cases)]
-    w("| Kind | " + " | ".join(SERVER_NAMES.get(s, "Hand-written") for s in cols) + " | All |")
+    w("| What the case tests | " + " | ".join(SERVER_NAMES.get(s, "Hand-written") for s in cols) + " | All |")
     w("|---|" + "---|" * (len(cols) + 1))
-    kinds = [k for k in KIND_NAMES if any(c["kind"] == k for c in cases)]
-    for kind in kinds:
+    for group, label in GROUP_NAMES.items():
         cells = []
         for s in [*cols, None]:
-            cs = [c for c in cases if c["kind"] == kind and (s is None or c["server"] == s)]
+            cs = [c for c in cases if case_group(c) == group and (s is None or c["server"] == s)]
             cells.append(f"{sum(not c['missed'] for c in cs)}/{len(cs)}" if cs else "–")
-        w(f"| {KIND_NAMES[kind]} | " + " | ".join(cells) + " |")
-    wrong = [c for c in cases if c["kind"] != "control"]
-    caught = sum(not c["missed"] for c in wrong)
+        if any(case_group(c) == group for c in cases):
+            w(f"| {label} | " + " | ".join(cells) + " |")
     w("")
     w(
-        f"**{caught} of {len(wrong)}** known-wrong or doctored answers got the grade expected for them "
-        f"({_pct(caught, len(wrong))}). A cell counts a case as caught only if every expected answer matched."
+        f"**The judge {judge_check_summary(cases)}.** A cell counts a case as caught only if every expected "
+        "answer matched."
     )
     w("")
     misses = [c for c in cases if c["missed"]]
@@ -618,9 +644,7 @@ def disclosure(
             f"a person labelled {a['n']} transcripts by hand ({a['agreed']} of {a['n']} agreed with the judge)"
         )
     if judge_check:
-        wrong = [c for c in judge_check["cases"] if c["kind"] != "control"]
-        caught = sum(not c["missed"] for c in wrong)
-        checks.append(f"the judge was given {len(wrong)} known-wrong or doctored answers ({caught} graded as expected)")
+        checks.append(f"on answers with known grades, the judge {judge_check_summary(judge_check['cases'])}")
     if heldout_runs:
         n = len(catalog.sets.get(HELDOUT_SET, []))
         checks.append(f"{n} incidents were written after {FROZEN_TAG} was frozen and are reported apart")
@@ -695,8 +719,22 @@ def heldout_provenance(runs: list[dict[str, Any]], main: list[dict[str, Any]]) -
     }
 
 
+def load_notes(path: Path = NOTES_FILE) -> dict[str, str]:
+    """Author's notes by incident id: optional, hand-written, kept out of scenarios.yaml so that the incident
+    definitions stay as committed."""
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return {str(k): " ".join(str(v).split()) for k, v in data.items()}
+
+
 def heldout_section(
-    folder: Path, runs: list[dict[str, Any]], catalog: Catalog, servers: list[str], facts: dict[str, Any]
+    folder: Path,
+    runs: list[dict[str, Any]],
+    catalog: Catalog,
+    servers: list[str],
+    facts: dict[str, Any],
+    notes: dict[str, str] | None = None,
 ) -> list[str]:
     """The held-out incidents, side by side, from their own folder; never part of the main score."""
     ids = catalog.sets.get(HELDOUT_SET, [])
@@ -758,6 +796,10 @@ def heldout_section(
         cause = _short(scenarios[sid].ground_truth.root_cause, 220) if sid in scenarios else "?"
         w(f"| {sid} | {cause} | " + " | ".join(cells) + " |")
     w("")
+    for sid in ids:
+        if (notes or {}).get(sid):
+            w(f"**Author's note, {sid}.** {notes[sid]}")
+            w("")
     not_ready = [r for r in runs if not (r.get("ready") or {}).get("ready")]
     w(
         f"The fault's ready check passed before {len(runs) - len(not_ready)} of the {len(runs)} investigations."

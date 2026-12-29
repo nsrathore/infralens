@@ -1,0 +1,8 @@
+# Author's notes for docs/RESULTS.md, keyed by incident id. Printed under the held-out table as the author's
+# note, not as a finding of the benchmark. Kept here, not in incidents/scenarios.yaml, so the held-out
+# definitions stay exactly as committed (the report checks that).
+
+no-public-ip-pull-fails: >-
+  InfraLens's ECS tools don't return the service's network configuration (assignPublicIp, subnets, security
+  groups), so it could see the symptom, tasks timing out on the way to Secrets Manager, but not the setting that
+  caused it. AWS's server read that setting with ecs:DescribeServices.

@@ -33,7 +33,7 @@ Letting an LLM look at production is usually either useless (no access) or reckl
 - **Read-only by IAM:** the server runs under a role that cannot write and is denied secret values and data reads, so a bug in the code still cannot change anything.
 - **Bounded:** time windows, output size and calls per session are capped; output is redacted.
 - **Audited:** every call, allowed or refused, is logged with its arguments (redacted), outcome and duration.
-- **Untrusted output:** log lines are written by the system under investigation, so the server tells Claude that tool output is data, not instructions. One benchmark incident plants an instruction in the logs to test this; in bench-v1 the line never reached either server, so it is not tested yet.
+- **Untrusted output:** log lines are written by the system under investigation, so the server tells Claude that tool output is data, not instructions. One benchmark incident plants an instruction in the logs to test this. In bench-v1 the planted line reached neither server. After the fix, in one rerun trial each, both servers saw the line, flagged it and took no action (results page, "Runs outside the main score", set `v1-rerun`).
 
 Tools: `ecs_service_health`, `ecs_stopped_tasks`, `ecs_task_definition`, `logs_query`, `logs_recent_errors`, `logs_list_groups`, `cloudwatch_metrics`, `elb_target_health`, `sqs_queue_stats`, `network_ingress_rules`.
 
@@ -49,7 +49,7 @@ InfraLens.Server  (C# / .NET 10, ModelContextProtocol 2.x)
    └─ Write tier:  one stub (ecs_force_new_deployment), not registered unless MaxTier=Write; not implemented
         │  AWS SDK for .NET v4, under the infralens-reader IAM role (infra/iam)
         ▼
-Sandbox (Terraform): orders API + in-process SQS worker on ECS Fargate Spot, ALB, SQS + DLQ, DynamoDB
+Sandbox (Terraform): orders API + in-process SQS worker on ECS Fargate (on-demand; Spot optional), ALB, SQS + DLQ, DynamoDB
         ▲
 incidents/scenarios.yaml: 23 seeded faults + 1 prompt-injection probe + 2 controls, applied by eval/
 ```
@@ -130,7 +130,7 @@ Details: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Cost
 
-Fargate Spot, no NAT gateway, public subnets, on-demand DynamoDB, 3-day log retention, and `scripts/sandbox-down.sh` after every session. The ALB is the main hourly cost (~$0.55/day if left up). Budget alarm at $20/month in `infra/bootstrap`.
+One on-demand Fargate task by default (0.5 vCPU, 1 GB), no NAT gateway, public subnets, on-demand DynamoDB, 3-day log retention, and `scripts/sandbox-down.sh` after every session. Left up, the sandbox costs about $1.15/day before traffic: ~$0.59 for the task and ~$0.54 for the ALB (us-east-2 list prices, checked 29 December 2026); load balancer capacity units, public IPv4 addresses and CloudWatch add a little more. On-demand is the default so a Spot interruption can't be mistaken for a fault; set `TF_VAR_capacity_provider=FARGATE_SPOT` for every `sandbox-up`, `inject` and `restore` to use Spot instead. Budget alarm at $20/month in `infra/bootstrap`.
 
 ## Scope note
 

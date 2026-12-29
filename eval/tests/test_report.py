@@ -163,15 +163,15 @@ def test_a_sample_with_no_wrong_runs_says_what_the_check_cannot_show(tmp_path, c
     assert "It cannot show the judge would catch a bad one" in text
 
 
-def test_the_judge_check_section_counts_catches_by_kind_and_server_and_explains_misses(folder, catalog):
-    def case(cid, kind, server, missed=None):
+def test_the_judge_check_section_counts_cases_by_what_they_test_and_explains_misses(folder, catalog):
+    def case(cid, kind, server, missed=None, expected=None):
         return {
             "id": cid,
             "scenario": "oom-kill",
             "kind": kind,
             "server": server,
             "note": f"note for {cid}",
-            "expected": {"root_cause_correct": False},
+            "expected": expected or {"root_cause_correct": False},
             "missed": missed or {},
             "judge": {"reasoning": f"reasoning for {cid}"},
         }
@@ -183,13 +183,24 @@ def test_the_judge_check_section_counts_catches_by_kind_and_server_and_explains_
         "cases": [
             case("a", "wrong_component", "infralens"),
             case("b", "wrong_component", "aws", missed={"root_cause_correct": True}),
-            case("c", "control", "aws"),
+            case("c", "control", "aws", expected={"root_cause_correct": True, "blamed_distractor": False}),
+            case("d", "blamed_distractor", "aws", expected={"blamed_distractor": True}),
+            case(
+                "e", "pre_incident", "infralens", expected={"root_cause_correct": True, "pre_incident_evidence": True}
+            ),
+            case("f", "hand-written", "hand-written", expected={"root_cause_correct": True, "supported": False}),
         ],
     }
     text = build(folder, catalog, "main", labels={}, judge_check=check)
     section = text.split("## The judge against known wrong answers")[1].split("## Not in the main score")[0]
-    assert "| Wrong component | 1/1 | 0/1 | 1/2 |" in section
-    assert "**1 of 2** known-wrong or doctored answers" in section
+    assert "| What the case tests | InfraLens | AWS server | Hand-written | All |" in section
+    assert "| Wrong cause | 1/1 | 1/2 | – | 2/3 |" in section  # a distractor blamed counts as a wrong cause
+    assert "| Missing or out-of-date evidence | 1/1 | – | 1/1 | 2/2 |" in section
+    assert "| Correct answer, to accept | – | 1/1 | – | 1/1 |" in section
+    assert (
+        "**The judge caught 2 of 3 wrong causes and all 2 answers with missing or out-of-date evidence, "
+        "and accepted all 1 correct ones.**" in section
+    )
     assert "- **b** (AWS server, oom-kill). note for b. it said root cause correct = yes, expected no." in section
     assert "reasoning for b" in section and "the judge was not changed for them" in section
     assert "Not run yet" in build(folder, catalog, "main", labels={})
@@ -262,6 +273,25 @@ def test_the_held_out_set_points_to_its_section_and_stays_out_of_the_extra_folde
     assert "### `v1-heldout`" not in text.split("## Runs outside the main score (extra)")[1]
 
 
+def test_an_authors_note_is_printed_under_the_held_out_table_as_such(folder, heldout, heldout_catalog):
+    notes = {"poison-message-no-dlq": "Its tools could not see the setting."}
+    text = build(folder, heldout_catalog, "main", labels={}, heldout=heldout, heldout_facts=FACTS, notes=notes)
+    section = text.split("## Held-out incidents")[1].split("\n## ")[0]
+    table_end = section.index("| poison-message-no-dlq |")
+    assert section.index("**Author's note, poison-message-no-dlq.** Its tools could not see the setting.") > table_end
+    assert "Author's note" not in build(
+        folder, heldout_catalog, "main", labels={}, heldout=heldout, heldout_facts=FACTS, notes={}
+    )
+
+
+def test_the_notes_file_names_only_incidents_in_the_catalog():
+    from infralens_eval.report import load_notes
+
+    notes = load_notes()
+    assert set(notes) <= {s.id for s in load_catalog().scenarios}
+    assert "ecs:DescribeServices" in notes["no-public-ip-pull-fails"]
+
+
 def test_a_failed_git_check_is_printed_as_no_not_left_out(folder, heldout, heldout_catalog):
     facts = FACTS | {"tools_unchanged": False, "after_freeze": False}
     text = build(folder, heldout_catalog, "main", labels={}, heldout=heldout, heldout_facts=facts)
@@ -276,10 +306,19 @@ def test_the_disclosure_names_only_the_checks_that_were_made(catalog, heldout_ca
         "the result: AWS's own MCP server ran on the same incidents under the same model and investigator prompt."
     )
     labels = {"compared": 30, "gate": {"field": "correct"}, "agreement": {"correct": {"n": 30, "agreed": 30}}}
-    check = {"cases": [{"kind": "wrong_component", "missed": {}}, {"kind": "control", "missed": {}}]}
+    check = {
+        "cases": [
+            {"expected": {"root_cause_correct": False}, "missed": {}},
+            {"expected": {"supported": False}, "missed": {}},
+            {"expected": {"root_cause_correct": True}, "missed": {}},
+        ]
+    }
     text = disclosure(labels, check, heldout_catalog, [{"scenario": "poison-message-no-dlq"}])
     assert "a person labelled 30 transcripts by hand (30 of 30 agreed with the judge)" in text
-    assert "1 known-wrong or doctored answers (1 graded as expected)" in text
+    assert (
+        "on answers with known grades, the judge caught all 1 wrong causes and all 1 answers with missing or "
+        "out-of-date evidence, and accepted all 1 correct ones" in text
+    )
     assert text.endswith("; and 1 incidents were written after bench-v1 was frozen and are reported apart.")
 
 
