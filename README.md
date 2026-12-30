@@ -8,7 +8,7 @@
 
 The benchmark breaks a live AWS sandbox in a known way, gives Claude an on-call style report of the symptoms, and grades its diagnosis. Each incident ran three times on InfraLens and three times on AWS's managed MCP server (`aws-mcp.us-east-1.api.aws`, through `mcp-proxy-for-aws`), under the same model (Claude Sonnet 5.5) and the same investigator prompt.
 
-<!-- Demo GIF: docs/demo.gif, a Claude Code session diagnosing one seeded incident with InfraLens. -->
+![Replay of InfraLens diagnosing a failed ECS deployment (benchmark run bad-image-tag #2)](docs/demo.gif)
 
 | | InfraLens | AWS's MCP server |
 |---|---|---|
